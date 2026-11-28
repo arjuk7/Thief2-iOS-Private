@@ -1,0 +1,71 @@
+Translated CmASVGFGradientAtrous.comp
+Translated CmAntiFirefly.comp
+Translated CmBloomApply.comp
+Translated CmBloomDownsample.comp
+Translated CmBloomPreload.comp
+Translated CmBloomUpsample.comp
+Translated CmCas.comp
+Translated CmCheckerboard.comp
+Translated CmCloudMap.comp
+Translated CmComposeUnfiltered.comp
+Translated CmCullLensFlares.comp
+Translated CmDecalNormalsCopy.comp
+Translated CmDenoiserReactive.comp
+Translated CmLightGridBuild.comp
+Translated CmLuminanceAvg.comp
+Translated CmLuminanceHistogram.comp
+Translated CmNoisyCompose.comp
+Translated CmNrdCompose.comp
+Translated CmNrdPack.comp
+Translated CmPrepareFinal.comp
+Translated CmPrepareFinalDenoiser.comp
+Translated CmRrPostExposure.comp
+Translated CmSVGFAtrous.comp
+Translated CmSVGFAtrous_Iter0.comp
+Translated CmSVGFEstimateVariance.comp
+Translated CmSVGFTemporalAccumulation.comp
+Translated CmScatterAccum.comp
+Translated CmVertexPreprocess.comp
+Translated CmVolumeCompose.comp
+Translated CmVolumetricProcess.comp
+Translated EfChromaticAberration.comp
+Translated EfColorTint.comp
+Translated EfCrtDecode.comp
+Translated EfCrtDemodulateEncode.comp
+Translated EfDistortedSides.comp
+Translated EfDither.comp
+Translated EfHDRPrepare.comp
+Translated EfHueShift.comp
+Translated EfInverseBW.comp
+Translated EfNightVision.comp
+Translated EfRadialBlur.comp
+Translated EfTeleport.comp
+Translated EfVHS.comp
+Translated EfWaves.comp
+Translated EfWipe.comp
+Translated Fluid_DepthSmooth.comp
+Translated Fluid_Generate.comp
+Translated Fluid_Particles.comp
+Translated Fluid_Visualize.frag
+Translated Fluid_Visualize.vert
+Translated RsDecal.frag
+Translated RsDecal.vert
+Translated RsDepthCopying.frag
+Translated RsFullscreenQuad.vert
+Translated RsRasterizer.vert
+Translated RsRasterizerLensFlare.frag
+Translated RsRasterizerLensFlare.vert
+Translated RsRasterizerMultiview.vert
+Translated RsSky.frag
+Translated RsSkyCubemap.frag
+Translated RsSwapchain.frag
+Translated RsWorld_Classic.frag
+Translated RsWorld_RT.frag
+Translated RtGradients.comp (+ intersector version)
+Translated RtInitialReservoirs.comp (+ intersector version)
+Translated RtRaygenDirect.comp (+ intersector version)
+Translated RtRaygenIndirectFinal.comp
+Translated RtRaygenIndirectInit.comp (+ intersector version)
+Translated RtRaygenPrimary.comp (+ intersector version)
+Translated RtRaygenReflRefr.comp (+ intersector version)
+Translated RtVolumetric.comp (+ intersector version)

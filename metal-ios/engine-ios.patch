@@ -1,0 +1,535 @@
+diff --git a/src/unixsrc/render/opengl.cpp b/src/unixsrc/render/opengl.cpp
+index 96a6967..701bfab 100644
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -2518,6 +2518,31 @@ bool DarkRenderPumpEvents(void)
+       motionX = motionY = 0;
+    };
+    while (SDL_PollEvent(&event)) {
++#if defined(DARK_RT) && defined(__IPHONEOS__)
++      // SDL may mirror the same tap as a mouse click. Track the mirrored
++      // press through its release even when Done closes the panel first.
++      static bool graphicsMouseHeld = false;
++      if (g_rt && (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
++          && event.button.which == SDL_TOUCH_MOUSEID) {
++         if (event.type == SDL_MOUSEBUTTONDOWN)
++            graphicsMouseHeld = darkrt::MobileGraphicsHit(event.button.x, event.button.y);
++         const bool swallow = graphicsMouseHeld;
++         if (event.type == SDL_MOUSEBUTTONUP) graphicsMouseHeld = false;
++         if (swallow) continue;
++      }
++      if (g_rt && event.type == SDL_MOUSEMOTION && event.motion.which == SDL_TOUCH_MOUSEID
++          && (graphicsMouseHeld || darkrt::MobileGraphicsHit(event.motion.x, event.motion.y)))
++         continue;
++      if (g_rt && (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERUP || event.type == SDL_FINGERMOTION)) {
++         if (darkrt::MobileTouch(event.type, event.tfinger.fingerId, event.tfinger.x, event.tfinger.y))
++            continue;
++      }
++      if (g_rt && ((event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
++                   || event.type == SDL_APP_WILLENTERBACKGROUND)) {
++         graphicsMouseHeld = false;
++         darkrt::CancelMobileTouch();
++      }
++#endif
+       if (event.type == SDL_MOUSEMOTION) {
+          if (g_relativeActive) {
+             relativeX += event.motion.xrel;
+diff --git a/src/unixsrc/render/rt_backend_internal.h b/src/unixsrc/render/rt_backend_internal.h
+index 2c822a9..9a948b8 100644
+--- a/src/unixsrc/render/rt_backend_internal.h
++++ b/src/unixsrc/render/rt_backend_internal.h
+@@ -19,6 +19,10 @@ bool Wanted();
+ // After SDL_CreateWindow(SDL_WINDOW_METAL). False: use OpenGL instead.
+ bool Open(SDL_Window *window);
+ void Close();
++// iOS touch router passes normalized SDL finger events before gameplay.
++bool MobileTouch(int event, int64_t finger, float x, float y);
++bool MobileGraphicsHit(float x, float y);
++void CancelMobileTouch();
+ bool Active();
+ // Sets the Metal layer's pixel size for the output resolution setting
+ // (before the drawable size is read).
+@@ -55,6 +59,11 @@ bool FrameInProgress();
+ // The settings panel (Cmd+, or F10). True if the key was used and must not
+ // reach the game. scancode/mods: SDL's.
+ bool HandleKey(int scancode, int mods, bool down, bool repeat);
++// Call on the game thread from the pause menu while this backend is active.
++int MobileGraphicsCount();
++const char *MobileGraphicsLabel(int index);
++std::string MobileGraphicsValue(int index);
++bool StepMobileGraphics(int index, int direction);
+ bool MovieFrame(const void *rgba, int width, int height, int rowBytes,
+                 const Rect &viewport, int drawableWidth, int drawableHeight);
+ 
+diff --git a/src/unixsrc/render/rtgl1.cpp b/src/unixsrc/render/rtgl1.cpp
+index 7f5f170..4ff6ca2 100644
+--- a/src/unixsrc/render/rtgl1.cpp
++++ b/src/unixsrc/render/rtgl1.cpp
+@@ -48,6 +48,7 @@
+ #include <cstring>
+ #include <condition_variable>
+ #include <memory>
++#include <optional>
+ #include <mutex>
+ #include <thread>
+ #include <tuple>
+@@ -80,6 +81,7 @@ extern "C" void objc_msgSend(void);
+ #include <resimginfo.h>
+ #if defined(__APPLE__)
+ #include <mach-o/dyld.h>
++#include <TargetConditionals.h>
+ #endif
+ // SDK headers end with "#pragma pack()", which restores the engine's packing
+ #pragma pack(8)
+@@ -171,7 +173,11 @@ struct Settings {
+    int darkAdapt = 2;         // the eyes getting used to the dark: up to this many stops brighter (0 off)
+    float contrast = 0.1f;     // the tonemapper's contrast (RTGL1's 0.1): more for a display whose blacks are grey (an LCD)
+    int response = 0;          // how fast lighting changes show: 0 calm (Blood RT), 1 quick, 2 instant
+-   bool rtDetection = true;   // the light gem and the guards go by the ray-traced light
++#if TARGET_OS_IOS
++   bool rtDetection = false;
++#else
++   bool rtDetection = true;
++#endif
+    bool bloom = true;         // the glow around bright light (~0.8 ms at 4K output)
+    bool lightFade = true;     // lights entering or leaving the traced set fade
+    bool torchShadows = true;
+@@ -216,8 +222,33 @@ const Settings kDefaults;
+ // shows the frame rate alone, and the performance log (where a frame's time goes) is out
+ bool g_shipping = false;
+ 
++#if TARGET_OS_IOS
++// SDL owns the platform-specific, writable preferences directory.
++std::string ios_pref_dir()
++{
++   char *raw = SDL_GetPrefPath("Dark Engine", "Thief II");
++   std::string path = raw ? raw : "";
++   SDL_free(raw);
++   return path;
++}
++
++std::string ios_rt_assets()
++{
++   char exe[PATH_MAX];
++   uint32_t size = sizeof(exe);
++   if (_NSGetExecutablePath(exe, &size) != 0)
++      return {};
++   const std::string path(exe);
++   return path.substr(0, path.rfind('/')) + "/rt";
++}
++constexpr const char *kIosFramework = "/../Frameworks/RTGL1.framework/RTGL1";
++#endif
++
+ std::string settings_path()
+ {
++#if TARGET_OS_IOS
++   return ios_pref_dir() + "rt_settings.txt";
++#else
+    const char *home = getenv("HOME");
+    if (!home || !*home)
+       return "rt_settings.txt";
+@@ -226,6 +257,7 @@ std::string settings_path()
+ #else
+    return std::string(home) + "/.config/dark-engine-restored/rt_settings.txt";
+ #endif
++#endif
+ }
+ 
+ // ---- quality presets --------------------------------------------------------
+@@ -247,10 +279,17 @@ struct Preset {
+ };
+ const Preset kPresets[] = {
+    //  name      upscale out   dynres gi vol reach lights cand nbr fogQ fogLit smoke parallax polish sun
++#if TARGET_OS_IOS
++   {"Low",       3,  540, 30, 3, 0, 20, 32,  8,  3, 1, false, 0.0f, 0.0f,  false, 2},
++   {"Medium",    2,  720, 30, 1, 0, 25, 40,  8,  3, 1, false, 0.0f, 0.0f,  true,  2},
++   {"High",      2,  900, 30, 0, 1, 30, 64, 12,  5, 1, true,  0.5f, 0.03f, true,  1},
++   {"Ultra",     1,    0, 30, 2, 2, 40, 96, 16,  8, 2, true,  1.0f, 0.03f, true,  0},
++#else
+    {"Low",       3,  1080, 60, 3, 0, 20, 32,  8,  3, 1, false, 0.0f, 0.0f,  false, 2},
+    {"Medium",    3,  1440, 60, 3, 1, 30, 48,  8,  5, 1, true,  1.0f, 0.03f, true,  1},
+    {"High",      3,  1800, 60, 0, 2, 30, 64,  12, 5, 1, true,  1.0f, 0.03f, true,  1},
+    {"Ultra",     2,  0,    60, 2, 2, 40, 96,  16, 8, 2, true,  1.0f, 0.03f, true,  0},
++#endif
+ };
+ constexpr int kPresetCount = int(sizeof(kPresets) / sizeof(kPresets[0]));
+ constexpr int kPresetHigh = 2;
+@@ -326,6 +365,11 @@ extern "C" int g_PlayerShadowAlert;   // (src/render/objlight.c: the guards noti
+ 
+ void load_settings()
+ {
++#if TARGET_OS_IOS
++   // On first launch use the mobile Low preset. Existing preferences win below.
++   apply_preset(0);
++   g_cfg.frameCap = 30;
++#endif
+    FILE *f = fopen(settings_path().c_str(), "r");
+    if (!f)
+       return;
+@@ -720,6 +764,14 @@ void release_name(const char *name)
+ }
+ 
+ std::string g_matDir;
++std::string material_dir()
++{
++#if TARGET_OS_IOS
++   return ios_pref_dir() + "mat_dev";
++#else
++   return g_rtDir + "/mat_dev";
++#endif
++}
+ 
+ // a NewDark illum_map, by its resource path: in the fan mission, then the game
+ std::vector<uint8_t> *illum_image(const std::string &path, int &w, int &h)
+@@ -962,7 +1014,7 @@ const rtmat::Class *material_class(const RtTexture *t)
+    if (anim_family(t->source, nullptr))
+       return nullptr;
+    if (g_matDir.empty()) {
+-      g_matDir = g_rtDir + "/mat_dev";
++      g_matDir = material_dir();
+       mkdir(g_matDir.c_str(), 0755);
+    }
+    rtmat::load_table(g_rtDir);
+@@ -1323,7 +1375,7 @@ const char *flame_texture(RtTexture *base, float r, float g, float b)
+    static std::unordered_set<std::string> s_made;
+    if (!s_made.count(name)) {
+       if (g_matDir.empty()) {
+-         g_matDir = g_rtDir + "/mat_dev";
++         g_matDir = material_dir();
+          mkdir(g_matDir.c_str(), 0755);
+       }
+       // a flame picture drawn added over the scene, on black, with no
+@@ -4247,6 +4299,19 @@ bool Wanted()
+    if (!v || !*v || *v == '0')
+       return false;
+ 
++#if TARGET_OS_IOS
++   g_rtDir = ios_rt_assets();
++   struct stat st;
++   if (g_rtDir.empty() || stat((g_rtDir + kIosFramework).c_str(), &st) != 0) {
++      fprintf(stderr, "RT: embedded RTGL1.framework unavailable, using OpenGL ES\n");
++      return false;
++   }
++   if (stat((g_rtDir + "/BlueNoise_LDR_RGBA_128.ktx2").c_str(), &st) != 0) {
++      fprintf(stderr, "RT: bundled blue-noise texture unavailable, using OpenGL ES\n");
++      return false;
++   }
++   return true;
++#else
+    // the rt folder
+    std::vector<std::string> candidates;
+    if (const char *dir = getenv("THIEF_RT_DIR"))
+@@ -4272,6 +4337,7 @@ bool Wanted()
+    }
+    fprintf(stderr, "RT: THIEF_RT is set but no rt/bin/libRTGL1.dylib was found; using OpenGL\n");
+    return false;
++#endif
+ }
+ 
+ bool Open(SDL_Window *window)
+@@ -4301,7 +4367,9 @@ bool Open(SDL_Window *window)
+          fprintf(stderr, "RT: quality preset: Custom (from High: %s)\n", preset_differences(kPresetHigh).c_str());
+    }
+    g_PlayerShadowAlert = g_cfg.shadowAlert;
++#if !TARGET_OS_IOS
+    wd_start();
++#endif
+    // the Metal backend's GPU timeline, every 2 seconds, in the log
+    if (env_float("THIEF_RT_PERF", 0) != 0)
+       g_cfg.perfLog = true;
+@@ -4373,7 +4441,16 @@ bool Open(SDL_Window *window)
+       .importedLightIntensityScaleSpot = 1.0f,
+    };
+    fprintf(stderr, "RT: loading the path tracer from %s/bin\n", g_rtDir.c_str());
+-   RgResult r = rgLoadLibraryAndCreate(&info, false, nullptr, &rt, &g_lib);
++#if TARGET_OS_IOS
++   SDL_DisplayMode mode{};
++   const int display = SDL_GetWindowDisplayIndex(window);
++   if (display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0 && mode.refresh_rate > 0)
++      SDL_setenv("THIEF_IOS_DISPLAY_HZ", std::to_string(mode.refresh_rate).c_str(), 1);
++   const char *binary = kIosFramework;
++#else
++   const char *binary = nullptr;
++#endif
++   RgResult r = rgLoadLibraryAndCreate(&info, false, binary, &rt, &g_lib);
+    if (r != RG_RESULT_SUCCESS) {
+       const char *err = r == RG_RESULT_CANT_FIND_DYNAMIC_LIBRARY ? dlerror() : nullptr;
+       fprintf(stderr, "RT: RTGL1 failed to start (RgResult %d%s%s); using OpenGL\n", int(r),
+@@ -4388,8 +4465,19 @@ bool Open(SDL_Window *window)
+    return true;
+ }
+ 
++#if TARGET_OS_IOS
++void panel_pause(bool open);
++#endif
++
+ void Close()
+ {
++#if TARGET_OS_IOS
++   CancelMobileTouch();
++   if (g_ui.open) {
++      g_ui.open = false;
++      panel_pause(false);
++   }
++#endif
+    if (g_active && rt.rgDestroyInstance)
+       rt.rgDestroyInstance();
+    rt = RgInterface{};
+@@ -5509,7 +5597,11 @@ void change_row(int row, int dir)
+       break;
+    }
+    case kRowOutput: {
++#if TARGET_OS_IOS
++      static const int kHeights[] = {0, 1080, 900, 720, 540};
++#else
+       static const int kHeights[] = {0, 2160, 1800, 1600, 1440, 1200, 1080, 900};
++#endif
+       constexpr int n = int(sizeof(kHeights) / sizeof(kHeights[0]));
+       int i = 0;
+       while (i < n && kHeights[i] != g_cfg.outputHeight)
+@@ -5653,7 +5745,11 @@ void change_row(int row, int dir)
+    case kRowBlink: g_blinkTest = !g_blinkTest; g_blinkId = ~0u; return;   // not saved
+    case kRowPerf: g_cfg.perfLog = !g_cfg.perfLog; break;
+    case kRowFrameCap: {
++#if TARGET_OS_IOS
++      static const int kCaps[] = {30, 40, 60};
++#else
+       static const int kCaps[] = {60, 100, 120};
++#endif
+       int i = 0;
+       while (i < 3 && kCaps[i] != g_cfg.frameCap)
+          ++i;
+@@ -5728,6 +5824,10 @@ void change_row(int row, int dir)
+    case kRowReset: {
+       const bool debug = g_cfg.debug, flip = g_cfg.flip;
+       g_cfg = kDefaults;
++#if TARGET_OS_IOS
++      apply_preset(0);
++      g_cfg.frameCap = 30;
++#endif
+       g_cfg.debug = debug;
+       g_cfg.flip = flip;
+       break;
+@@ -6154,12 +6254,53 @@ void count_frame(bool scene)
+    perf_frame(t);
+ }
+ 
++#if TARGET_OS_IOS
++// Layout is in SDL logical points. Resolution changes only affect the last
++// points-to-drawable conversion and never move a touch target.
++struct MobileCell {
++   float x, y, w, h;
++   int action;
++   std::string label;
++};
++enum { kOpenGraphics = -1, kCloseGraphics = -2, kEarlier = -3, kLater = -4 };
++int g_mobilePage = 0;
++std::optional<SDL_FingerID> g_mobileTouch;
++int g_mobileAction = 0;
++float g_touchStartX = 0, g_touchStartY = 0;
++
++std::vector<MobileCell> mobile_cells(int w, int h)
++{
++   if (!g_ui.open)
++      return {{(w - 84.f) / 2, 2, 84, 44, kOpenGraphics, "Graphics"}};
++   const float left = w * 0.10f, right = w - left;
++   const int fit = std::clamp((h - 108) / 48, 1, 7);
++   const int count = darkrt::MobileGraphicsCount();
++   if (!count) return {};
++   g_mobilePage = std::clamp(g_mobilePage, 0, (count - 1) / fit);
++   std::vector<MobileCell> cells{{right - 80, 4, 80, 44, kCloseGraphics, "Done"}};
++   int y = 52;
++   for (int row = g_mobilePage * fit; row < std::min(count, (g_mobilePage + 1) * fit); ++row, y += 48) {
++      cells.push_back({left, float(y), right - left - 100, 46, 0,
++                       std::string(darkrt::MobileGraphicsLabel(row)) + "   " + darkrt::MobileGraphicsValue(row)});
++      cells.push_back({right - 96, float(y), 46, 46, 2 * row + 1, "-"});
++      cells.push_back({right - 48, float(y), 46, 46, 2 * row + 2, "+"});
++   }
++   if (g_mobilePage > 0)
++      cells.push_back({left, float(y), 96, 44, kEarlier, "Previous"});
++   if ((g_mobilePage + 1) * fit < count)
++      cells.push_back({right - 96, float(y), 96, 44, kLater, "Next"});
++   return cells;
++}
++#endif
++
+ void draw_ui(bool scene)
+ {
+    const bool hint = scene && g_ui.hintUntil > now_seconds();
+    const bool note = !g_ui.status.empty() && now_seconds() < g_ui.statusUntil;
++#if !TARGET_OS_IOS
+    if (!g_cfg.fps && !g_ui.open && !hint && !note)
+       return;
++#endif
+    provide_font();
+    if (!g_ui.fontProvided)
+       return;
+@@ -6208,6 +6349,7 @@ void draw_ui(bool scene)
+       text(fg, pad, pad * 0.5f + s * 1.1f, s, line2, dim);
+    }
+ 
++#if !TARGET_OS_IOS
+    if (hint && !g_ui.open) {
+       const char *msg = "Cmd+,  or  F10: ray tracing settings";
+       const float s = std::round(px * 0.8f);
+@@ -6217,6 +6359,7 @@ void draw_ui(bool scene)
+       text(fg, x, y, s, msg, dim);
+    }
+ 
++#endif
+    // The inspector's note (what it looked at) shows even with the panel shut.
+    const bool statusShown = !g_ui.status.empty() && now_seconds() < g_ui.statusUntil;
+    if (statusShown && !g_ui.open) {
+@@ -6227,6 +6370,22 @@ void draw_ui(bool scene)
+       text(fg, x, y, s, g_ui.status.c_str(), gold);
+    }
+ 
++#if TARGET_OS_IOS
++   int logicalW = 0, logicalH = 0;
++   SDL_GetWindowSize(g_sdlWindow, &logicalW, &logicalH);
++   if (logicalW > 0 && logicalH > 0) {
++      const float sx = float(g_drawableW) / logicalW, sy = float(g_drawableH) / logicalH;
++      if (g_ui.open)
++         panel(0, 0, float(g_drawableW), float(g_drawableH), 0.9f);
++      for (const auto &cell : mobile_cells(logicalW, logicalH)) {
++         const float x = cell.x * sx, y = cell.y * sy, w = cell.w * sx, h = cell.h * sy;
++         panel(x, y, x + w, y + h, cell.action ? 0.93f : 0.65f);
++         const float font = std::min(16.f * sy, (w - 10.f * sx) /
++                                    std::max(1.f, text_width(1.f, cell.label.c_str())));
++         text(fg, x + 5.f * sx, y + (h - font) / 2, font, cell.label.c_str(), cell.action ? gold : white);
++      }
++   }
++#else
+    if (g_ui.open) {
+       const float rowH = px * 1.5f;
+       const float labelW = text_width(px, "Light size (soft shadows)") + px * 2.0f;
+@@ -6283,6 +6442,7 @@ void draw_ui(bool scene)
+          text(fg, x0 + 2 * pad, y + rowH, s, g_ui.status.c_str(), gold);
+    }
+ 
++#endif
+    upload_2d(0x2ffffff10ull, bg.data(), uint32_t(bg.size()), nullptr, true, g_drawableW,
+              g_drawableH, full);
+    if (!fg.empty())
+@@ -6999,7 +7159,13 @@ bool ray_triangle(const float o[3], const float d[3], const float *a, const floa
+ 
+ std::string logs_dir()
+ {
++#if TARGET_OS_IOS
++   const std::string dir = ios_pref_dir() + "logs";
++   mkdir(dir.c_str(), 0755);
++   return dir;
++#else
+    return g_rtDir.empty() ? std::string("logs") : g_rtDir + "/../logs";
++#endif
+ }
+ 
+ // The texture as seen by the ray tracer, as a PPM and its alpha as a PGM.
+@@ -7373,6 +7539,85 @@ void panel_pause(bool open)
+    }
+ }
+ 
++static constexpr int kMobileRows[] = {
++   kRowPreset, kRowOutput, kRowFrameCap, kRowDynres, kRowUpscale, kRowScale,
++   kRowBounces, kRowLights, kRowSunHalf, kRowVolumetric, kRowBloom, kRowPolish,
++   kRowDetection, kRowFps
++};
++
++int MobileGraphicsCount() { return g_active ? int(std::size(kMobileRows)) : 0; }
++
++const char *MobileGraphicsLabel(int index)
++{
++   return index >= 0 && index < MobileGraphicsCount() ? kRowLabels[kMobileRows[index]] : "";
++}
++
++std::string MobileGraphicsValue(int index)
++{
++   return index >= 0 && index < MobileGraphicsCount() ? row_value(kMobileRows[index]) : "";
++}
++
++bool StepMobileGraphics(int index, int direction)
++{
++   if (index < 0 || index >= MobileGraphicsCount() || (direction != -1 && direction != 1))
++      return false;
++   change_row(kMobileRows[index], direction);
++   return true;
++}
++
++#if TARGET_OS_IOS
++bool MobileTouch(int event, int64_t finger, float nx, float ny)
++{
++   if (!g_active || !g_sdlWindow) return false;
++   int w = 0, h = 0;
++   SDL_GetWindowSize(g_sdlWindow, &w, &h);
++   const float x = nx * w, y = ny * h;
++   int action = 0;
++   for (const auto &cell : mobile_cells(w, h)) {
++      if (x >= cell.x && y >= cell.y && x < cell.x + cell.w && y < cell.y + cell.h) {
++         action = cell.action;
++         break;
++      }
++   }
++   if (event == SDL_FINGERDOWN && !g_mobileTouch && action) {
++      g_mobileTouch = finger;
++      g_mobileAction = action;
++      g_touchStartX = x; g_touchStartY = y;
++      return true;
++   }
++   if (g_mobileTouch != finger) return g_ui.open;
++   if (std::hypot(x - g_touchStartX, y - g_touchStartY) > 12) g_mobileAction = 0;
++   if (event == SDL_FINGERUP) {
++      const bool commit = action && action == g_mobileAction;
++      g_mobileTouch.reset();
++      if (commit) {
++         if (action == kOpenGraphics || action == kCloseGraphics) {
++            g_ui.open = action == kOpenGraphics;
++            if (g_ui.open) g_mobilePage = 0;
++            panel_pause(g_ui.open);
++         } else if (action == kEarlier || action == kLater) {
++            g_mobilePage += action == kEarlier ? -1 : 1;
++         } else if (action > 0) {
++            StepMobileGraphics((action - 1) / 2, (action % 2) ? -1 : 1);
++         }
++      }
++   }
++   return true;
++}
++bool MobileGraphicsHit(float x, float y)
++{
++   if (!g_active || !g_sdlWindow) return false;
++   if (g_ui.open || g_mobileTouch) return true;
++   int w = 0, h = 0;
++   SDL_GetWindowSize(g_sdlWindow, &w, &h);
++   for (const auto &cell : mobile_cells(w, h))
++      if (x >= cell.x && x < cell.x + cell.w && y >= cell.y && y < cell.y + cell.h)
++         return true;
++   return false;
++}
++void CancelMobileTouch() { g_mobileTouch.reset(); g_mobileAction = 0; }
++#endif
++
+ bool HandleKey(int scancode, int mods, bool down, bool repeat)
+ {
+    if (!g_active)
+@@ -11715,8 +11960,12 @@ void *GlMaterialStart(const std::string &source, const void *rgba, int w, int h,
+       // names to be those it gave them -- its crevices are in the hash)
+       s_ready = true;
+       if (g_rtDir.empty()) {
++#if TARGET_OS_IOS
++         const std::string c = ios_rt_assets();
++#else
+          const char *env = getenv("THIEF_RT_DIR");
+          const std::string c = env && *env ? env : "rt";
++#endif
+          char resolved[PATH_MAX];
+          g_rtDir = realpath(c.c_str(), resolved) ? resolved : c;
+       }
+@@ -11726,7 +11975,7 @@ void *GlMaterialStart(const std::string &source, const void *rgba, int w, int h,
+    if (!g_cfg.materials || g_rtDir.empty())
+       return nullptr;
+    if (g_matDir.empty()) {
+-      g_matDir = g_rtDir + "/mat_dev";
++      g_matDir = material_dir();
+       mkdir(g_matDir.c_str(), 0755);
+    }
+    rtmat::load_table(g_rtDir);

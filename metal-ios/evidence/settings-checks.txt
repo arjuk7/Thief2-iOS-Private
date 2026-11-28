@@ -1,0 +1,4 @@
+RT: settings at start: upscale 2, output height 900, dynamic resolution 30 fps, light 1.000, ambient 1.00x, sky 1.000, light size 0.250, glow 1.000, flame glow 1.000, bounces 0, volumetric 0, bloom 0, materials 1, bump 1.00, crevice 0.60, parallax 0.030, polish 1, water 0, reach 30, lights tried 12, frame cap 40
+RT: settings at start: upscale 2, output height 900, dynamic resolution 30 fps, light 1.000, ambient 1.00x, sky 1.000, light size 0.250, glow 1.000, flame glow 1.000, bounces 0, volumetric 0, bloom 0, materials 1, bump 1.00, crevice 0.60, parallax 0.030, polish 1, water 0, reach 30, lights tried 12, frame cap 60
+PASS touches open panel, change frame cap, reload, page and close
+PASS default RT profile, classic visibility, preset isolation, disk round-trip, 14 settings, phone page layout

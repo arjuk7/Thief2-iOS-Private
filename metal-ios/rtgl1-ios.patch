@@ -1,0 +1,460 @@
+diff --git a/Source/Metal/CompileShadersMetal.py b/Source/Metal/CompileShadersMetal.py
+index ec834f1..7819471 100644
+--- a/Source/Metal/CompileShadersMetal.py
++++ b/Source/Metal/CompileShadersMetal.py
+@@ -106,6 +106,7 @@ def main():
+     parser.add_argument( "--output", required=True, help="output folder for .metallib-s" )
+     parser.add_argument( "--spirv-to-msl", required=True, help="Tools/SpirvToMsl executable" )
+     parser.add_argument( "--glslang" )
++    parser.add_argument( "--sdk", choices=("macosx", "iphoneos", "iphonesimulator"), default="macosx" )
+     # without Xcode's Metal toolchain: the MSL sources are put to the output folder,
+     # and compiled at run time (MetalComputePipelines)
+     parser.add_argument( "--msl-only", action="store_true" )
+@@ -120,7 +121,7 @@ def main():
+     mslOnly = args.msl_only
+     if not mslOnly:
+         try:
+-            run( [ "xcrun", "-sdk", "macosx", "metal", "--version" ] )
++            run( [ "xcrun", "-sdk", args.sdk, "metal", "--version" ] )
+         except ( ToolError, OSError ) as e:
+             print( "Note: Xcode's Metal toolchain is not available, shaders will be compiled at run time "
+                    "(to install it: xcodebuild -downloadComponent MetalToolchain)" )
+@@ -148,7 +149,8 @@ def main():
+              [ comp, "-o", spv ] )
+ 
+         threads = os.path.join( args.output, entry + ".threads" ) if stage == "comp" else "-"
+-        run( [ args.spirv_to_msl, spv, msl, entry, threads ] )
++        run( [ args.spirv_to_msl, spv, msl, entry, threads,
++               "macos" if args.sdk == "macosx" else "ios" ] )
+ 
+         # the intersector version of a ray tracing shader (MslIntersector.py), <entry>.isect.*:
+         # used instead, if it compiles at run time / here
+@@ -171,13 +173,13 @@ def main():
+                 os.remove( stale )
+             print( "Translated " + filename + ( " (+ intersector version)" if isectSrc else "" ) )
+         else:
+-            run( [ "xcrun", "-sdk", "macosx", "metal", "-std=metal3.1", "-O3", "-c", msl, "-o", air ] )
+-            run( [ "xcrun", "-sdk", "macosx", "metallib", air, "-o", os.path.join( args.output, entry + ".metallib" ) ] )
++            run( [ "xcrun", "-sdk", args.sdk, "metal", "-std=metal3.1", "-O3", "-c", msl, "-o", air ] )
++            run( [ "xcrun", "-sdk", args.sdk, "metallib", air, "-o", os.path.join( args.output, entry + ".metallib" ) ] )
+             if isectSrc:
+                 try:
+                     isectAir = os.path.join( args.build, entry + ".isect.air" )
+-                    run( [ "xcrun", "-sdk", "macosx", "metal", "-std=metal3.1", "-O3", "-c", isect, "-o", isectAir ] )
+-                    run( [ "xcrun", "-sdk", "macosx", "metallib", isectAir, "-o",
++                    run( [ "xcrun", "-sdk", args.sdk, "metal", "-std=metal3.1", "-O3", "-c", isect, "-o", isectAir ] )
++                    run( [ "xcrun", "-sdk", args.sdk, "metallib", isectAir, "-o",
+                            os.path.join( args.output, entry + ".isect.metallib" ) ] )
+                 except ToolError as e:
+                     print( "Note: the intersector version of " + filename + " didn't compile, the ray query one is used\n" +
+diff --git a/Source/Metal/Metal.cmake b/Source/Metal/Metal.cmake
+index aecd03a..c6b20af 100644
+--- a/Source/Metal/Metal.cmake
++++ b/Source/Metal/Metal.cmake
+@@ -6,6 +6,15 @@ if (NOT APPLE)
+     message(FATAL_ERROR "RG_WITH_METAL is only supported on macOS")
+ endif()
+ 
++set(MetalSDK macosx)
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
++        set(MetalSDK iphonesimulator)
++    else()
++        set(MetalSDK iphoneos)
++    endif()
++endif()
++
+ enable_language(OBJCXX)
+ set(CMAKE_OBJCXX_STANDARD 23)
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+@@ -51,7 +60,7 @@ set(MetalSources
+ # Xcode's Metal toolchain (xcodebuild -downloadComponent MetalToolchain) compiles the shaders
+ # at build time; without it, the MSL sources are installed and compiled at run time
+ execute_process(
+-    COMMAND xcrun -sdk macosx metal --version
++    COMMAND xcrun -sdk ${MetalSDK} metal --version
+     RESULT_VARIABLE MetalToolchainResult
+     OUTPUT_QUIET ERROR_QUIET
+ )
+@@ -73,6 +82,9 @@ set(MetalShaderDependencies
+     "${CMAKE_SOURCE_DIR}/Source/Generated/ShaderCommonMSL.h"
+ )
+ set(MetalLibOutputDir $<IF:$<CONFIG:Debug>,${CMAKE_SOURCE_DIR}/Build/bin/debug,${CMAKE_SOURCE_DIR}/Build/bin>)
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    set(MetalLibOutputDir "${CMAKE_CURRENT_BINARY_DIR}/rt-bin/$<CONFIG>")
++endif()
+ set(MetalShaderFlags -I "${CMAKE_SOURCE_DIR}/Source/Generated" -I "${CMAKE_SOURCE_DIR}/Source/Metal/Shaders")
+ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+     list(APPEND MetalShaderFlags -gline-tables-only -frecord-sources)
+@@ -85,7 +97,7 @@ foreach(src ${MetalShaderSources})
+     add_custom_command(
+         OUTPUT ${air}
+         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+-        COMMAND xcrun -sdk macosx metal ${MetalShaderFlags} -c ${src} -o ${air}
++        COMMAND xcrun -sdk ${MetalSDK} metal ${MetalShaderFlags} -c ${src} -o ${air}
+         DEPENDS ${MetalShaderDependencies}
+         COMMENT "Compiling Metal shader ${name}.metal"
+         VERBATIM
+@@ -94,7 +106,7 @@ foreach(src ${MetalShaderSources})
+ endforeach()
+ add_custom_command(
+     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/RTGL1.metallib"
+-    COMMAND xcrun -sdk macosx metallib ${MetalAirFiles} -o "${CMAKE_CURRENT_BINARY_DIR}/shaders/RTGL1.metallib"
++    COMMAND xcrun -sdk ${MetalSDK} metallib ${MetalAirFiles} -o "${CMAKE_CURRENT_BINARY_DIR}/shaders/RTGL1.metallib"
+     DEPENDS ${MetalAirFiles}
+     COMMENT "Linking RTGL1.metallib"
+     VERBATIM
+@@ -116,23 +128,15 @@ set(MetalBackendLibrary "${CMAKE_CURRENT_BINARY_DIR}/shaders/RTGL1.metal")
+ endif()
+ 
+ # RTGL1's GLSL shaders (Source/Shaders), compiled for Metal into bin/shaders/<name>.metallib
+-# SPIRV-Cross: a source checkout (RG_SPIRV_CROSS_DIR), or an installed package
+-set(RG_SPIRV_CROSS_DIR "" CACHE PATH "SPIRV-Cross source directory (otherwise, an installed package is used)")
+-if (RG_SPIRV_CROSS_DIR)
+-    set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_SHARED OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_STATIC ON CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_REFLECT OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
+-    set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
+-    add_subdirectory("${RG_SPIRV_CROSS_DIR}" spirv-cross EXCLUDE_FROM_ALL)
++if(CMAKE_CROSSCOMPILING)
++    set(RG_HOST_SPIRV_TO_MSL "" CACHE FILEPATH "SpirvToMsl executable compiled for the build host")
++    if(NOT EXISTS "${RG_HOST_SPIRV_TO_MSL}")
++        message(FATAL_ERROR "Build Source/Metal/Tools for the host and set RG_HOST_SPIRV_TO_MSL")
++    endif()
++    add_executable(SpirvToMsl IMPORTED)
++    set_property(TARGET SpirvToMsl PROPERTY IMPORTED_LOCATION "${RG_HOST_SPIRV_TO_MSL}")
+ else()
+-    find_package(spirv_cross_core CONFIG REQUIRED)
+-    find_package(spirv_cross_glsl CONFIG REQUIRED)
+-    find_package(spirv_cross_msl CONFIG REQUIRED)
++    add_subdirectory(Source/Metal/Tools)
+ endif()
+ # glslang's validator: RG_GLSLANG (e.g. a glslang build's StandAlone/glslang), or glslangValidator from PATH
+ set(RG_GLSLANG "" CACHE FILEPATH "glslang standalone compiler")
+@@ -147,12 +151,6 @@ else()
+     set(MetalMslOnlyFlag "--msl-only")
+ endif()
+ 
+-add_executable(SpirvToMsl "Source/Metal/Tools/SpirvToMsl.cpp")
+-set_property(TARGET SpirvToMsl PROPERTY CXX_STANDARD 20)
+-# the static SPIRV-Cross libraries aren't built with LTO
+-set_property(TARGET SpirvToMsl PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+-target_link_libraries(SpirvToMsl PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+-
+ file(GLOB RtglGlslShaderDependencies
+     "${CMAKE_SOURCE_DIR}/Source/Shaders/*"
+     "${CMAKE_SOURCE_DIR}/Source/Shaders/*/*"
+@@ -168,6 +166,7 @@ add_custom_command(
+             --output "${MetalLibOutputDir}/shaders"
+             --spirv-to-msl $<TARGET_FILE:SpirvToMsl>
+             --glslang ${GLSLANG_VALIDATOR}
++            --sdk ${MetalSDK}
+             ${MetalMslOnlyFlag}
+     COMMAND ${CMAKE_COMMAND} -E touch ${RtglGlslShadersStamp}
+     DEPENDS ${RtglGlslShaderDependencies} "${CMAKE_SOURCE_DIR}/Source/Metal/CompileShadersMetal.py"
+@@ -213,8 +212,14 @@ add_library(RayTracedGL1 SHARED
+ )
+ set_target_properties(RayTracedGL1 PROPERTIES
+     OUTPUT_NAME "RTGL1"
+-    LIBRARY_OUTPUT_DIRECTORY $<IF:$<CONFIG:Debug>,${CMAKE_SOURCE_DIR}/Build/bin/debug,${CMAKE_SOURCE_DIR}/Build/bin>
++    LIBRARY_OUTPUT_DIRECTORY "${MetalLibOutputDir}"
+ )
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    set_target_properties(RayTracedGL1 PROPERTIES
++        FRAMEWORK TRUE
++        MACOSX_FRAMEWORK_IDENTIFIER org.darkengine.RTGL1
++        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
++endif()
+ target_compile_definitions(RayTracedGL1 PRIVATE
+     RG_USE_METAL
+     RG_USE_SURFACE_METAL
+@@ -248,7 +253,15 @@ add_custom_command(TARGET RayTracedGL1 POST_BUILD
+     VERBATIM
+ )
+ 
+-if (RG_WITH_EXAMPLES)
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    add_custom_command(TARGET RayTracedGL1 POST_BUILD
++        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MetalBackendLibrary}" "$<TARGET_FILE_DIR:RayTracedGL1>/"
++        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MetalLibOutputDir}/shaders" "$<TARGET_FILE_DIR:RayTracedGL1>/shaders"
++        COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:RayTracedGL1>/$<IF:$<BOOL:${RG_METAL_OFFLINE_SHADERS}>,RTGL1.metal,RTGL1.metallib>"
++        VERBATIM)
++endif()
++
++if (RG_WITH_EXAMPLES AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+     message(STATUS "RG_WITH_EXAMPLES enabled")
+     set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+     set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+diff --git a/Source/Metal/MetalDevice.mm b/Source/Metal/MetalDevice.mm
+index 4618a49..346fce2 100644
+--- a/Source/Metal/MetalDevice.mm
++++ b/Source/Metal/MetalDevice.mm
+@@ -19,6 +19,7 @@
+ // SOFTWARE.
+ 
+ #import <Metal/Metal.h>
++#import <TargetConditionals.h>
+ #import <CoreGraphics/CoreGraphics.h>
+ #import <MetalFX/MetalFX.h>
+ #import <QuartzCore/CAMetalLayer.h>
+@@ -1737,20 +1738,34 @@ struct RTGL1::MetalDevice::Impl
+     // if the frame rate is lower than the display's (instead of alternating, e.g. 16.7 / 33.3 ms at 40 FPS on 60 Hz).
+     // Not chosen automatically by the measured GPU time, as it depends on the GPU's clock, which depends on the pacing.
+     bool   vsyncHalfRate{ false };
++    bool DisplaySynced() const
++    {
++#if TARGET_OS_IOS
++        return true;
++#else
++        return layer.displaySyncEnabled;
++#endif
++    }
+     double RefreshInterval() const
+     {
+         double hz = 0;
++#if TARGET_OS_IOS
++        // SDL supplies the application's display mode before opening RTGL1.
++        if( const char* rate = std::getenv( "THIEF_IOS_DISPLAY_HZ" ) )
++            hz = std::atof( rate );
++#else
+         if( CGDisplayModeRef mode = CGDisplayCopyDisplayMode( CGMainDisplayID() ) )
+         {
+             hz = CGDisplayModeGetRefreshRate( mode );
+             CGDisplayModeRelease( mode );
+         }
++#endif
+         return 1.0 / ( hz > 1 ? hz : 60.0 );
+     }
+     double PacedInterval() const
+     {
+         // a bit less than 2 intervals, so the next refresh after it is the second one
+-        return vsyncHalfRate && layer.displaySyncEnabled ? RefreshInterval() * 2.0 - 0.001 : 0.0;
++        return vsyncHalfRate && DisplaySynced() ? RefreshInterval() * 2.0 - 0.001 : 0.0;
+     }
+     bool frameInterpolationWarned{ false };
+ 
+@@ -1795,7 +1810,7 @@ void RTGL1::MetalDevice::Impl::PresentAsync( id< MTLCommandBuffer >       cmd,
+     // real one: paced by half the measured GPU frame time instead, which counted the wait this
+     // very pacing makes (each frame held for half of it, for want of a drawable), it locked at
+     // ~25 real frames a second on a 120 Hz display
+-    const bool                   synced       = layer.displaySyncEnabled;
++    const bool                   synced       = DisplaySynced();
+     // most of one refresh (never above a 120 Hz one, should the mode report no rate): on the
+     // display's sync, the next refresh after the generated one
+     const double                 refresh      = 0.9 * std::min( RefreshInterval(), 1.0 / 120.0 );
+@@ -1916,7 +1931,7 @@ id RTGL1::MetalDevice::Impl::PrepareFrameInterpolator( uint32_t       inputWidth
+         return fg.interpolator;
+     }
+ 
+-    if( @available( macOS 26.0, * ) )
++    if( @available( macOS 26.0, iOS 26.0, * ) )
+     {
+         MTLFXFrameInterpolatorDescriptor* d = [MTLFXFrameInterpolatorDescriptor new];
+         d.colorTextureFormat                = format;
+@@ -2026,6 +2041,10 @@ RTGL1::MetalDevice::MetalDevice( const RgInstanceCreateInfo* pInfo )
+     }
+     // Apple9 (M3 and later) traverses acceleration structures in hardware,
+     // older Apple Silicon runs the same Metal ray tracing API in software
++#if TARGET_OS_IOS
++    if( impl->device.argumentBuffersSupport != MTLArgumentBuffersTier2 )
++        throw RgException( RG_RESULT_GRAPHICS_API_ERROR, "RTGL1 needs tier 2 argument buffers" );
++#endif
+     impl->hardwareRayTracing = [impl->device supportsFamily:MTLGPUFamilyApple9];
+     impl->metalFXAvailable   = [MTLFXTemporalScalerDescriptor supportsDevice:impl->device];
+     impl->metalFXDenoiserAvailable = impl->metalFXAvailable && MetalPathTracer::IsMetalFXDenoiserSupported( impl->device );
+@@ -2037,7 +2056,7 @@ RTGL1::MetalDevice::MetalDevice( const RgInstanceCreateInfo* pInfo )
+                      impl->metalFXScalerMinScale,
+                      impl->metalFXScalerMaxScale );
+     }
+-    if( @available( macOS 26.0, * ) )
++    if( @available( macOS 26.0, iOS 26.0, * ) )
+     {
+         if( impl->metalFXDenoiserAvailable )
+         {
+@@ -2190,6 +2209,10 @@ RTGL1::MetalDevice::MetalDevice( const RgInstanceCreateInfo* pInfo )
+         debug::Info( "Metal backend: using RTGL1 shaders from {}", rtShadersFolder.string() );
+     }
+ 
++#if TARGET_OS_IOS
++    if( !impl->pathTracer )
++        throw RgException( RG_RESULT_ERROR_CANT_FIND_SHADER, "Missing RTGL1 framework shader resources" );
++#endif
+     debug::Info( "Metal device: {}", impl->device.name.UTF8String );
+     debug::Info( "Metal ray tracing: {}",
+                  impl->hardwareRayTracing ? "hardware" : "software (no RT hardware)" );
+@@ -2237,7 +2260,9 @@ void RTGL1::MetalDevice::StartFrame( const RgStartFrameInfo* pInfo )
+         impl->layer.drawableSize = drawableSize;
+     }
+ 
++#if !TARGET_OS_IOS
+     impl->layer.displaySyncEnabled = !!pInfo->vsync;
++#endif
+     impl->vsyncHalfRate            = pInfo->vsync == RG_VSYNC_HALF_RATE;
+ 
+     // HDR output as Vulkan's VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT swapchain: macOS EDR
+@@ -3062,7 +3087,7 @@ void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
+             // FrameGeneration: MetalFX frame interpolation between the previous and the current images
+             if( frameInterpolation )
+             {
+-                if( @available( macOS 26.0, * ) )
++                if( @available( macOS 26.0, iOS 26.0, * ) )
+                 {
+                     id< MTLFXFrameInterpolator > fi =
+                         impl->PrepareFrameInterpolator( renderWidth, renderHeight, width, height, toPresent.pixelFormat );
+@@ -3321,7 +3346,7 @@ void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
+             debug::Warning( "Metal profile: display: {:.0f} Hz reported, sync {}; {:.1f} drawables presented a second, "
+                             "{:.1f} shown a second ({} under 10 ms apart, {} 10-20 ms, {} over 20 ms; {:.2f} ms on average), "
+                             "{} not shown; waiting for drawables {:.2f} ms a second (the longest {:.2f} ms)",
+-                            1.0 / impl->RefreshInterval(), impl->layer.displaySyncEnabled ? "on" : "off",
++                            1.0 / impl->RefreshInterval(), impl->DisplaySynced() ? "on" : "off",
+                             double( ps.presents ) / sec, double( ps.shown ) / sec, ps.under10, ps.under20, ps.over20,
+                             ps.shown ? ps.intervalSum / double( ps.shown ) : 0.0, ps.dropped,
+                             ps.drawableWait / sec, ps.drawableWaitMax );
+diff --git a/Source/Metal/MetalPathTracer.mm b/Source/Metal/MetalPathTracer.mm
+index 7812031..748d0de 100644
+--- a/Source/Metal/MetalPathTracer.mm
++++ b/Source/Metal/MetalPathTracer.mm
+@@ -371,7 +371,7 @@ id< MTLTexture > RTGL1::MetalPathTracer::GetDebugTexture( std::string_view name
+ 
+ bool RTGL1::MetalPathTracer::IsMetalFXDenoiserSupported( id< MTLDevice > device )
+ {
+-    if( @available( macOS 26.0, * ) )
++    if( @available( macOS 26.0, iOS 26.0, * ) )
+     {
+         return [MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device];
+     }
+@@ -389,7 +389,7 @@ id RTGL1::MetalPathTracer::PrepareDenoisedScaler( uint32_t inputWidth,
+         return denoisedScaler;
+     }
+ 
+-    if( @available( macOS 26.0, * ) )
++    if( @available( macOS 26.0, iOS 26.0, * ) )
+     {
+         constexpr MTLPixelFormat albedoFormat    = MTLPixelFormatRGBA8Unorm;
+         constexpr MTLPixelFormat normalFormat    = MTLPixelFormatRGBA16Float;
+@@ -949,7 +949,7 @@ id< MTLTexture > RTGL1::MetalPathTracer::Render( id< MTLCommandBuffer >
+ 
+         if( metalFXDenoiser )
+         {
+-            if( @available( macOS 26.0, * ) )
++            if( @available( macOS 26.0, iOS 26.0, * ) )
+             {
+                 id< MTLFXTemporalDenoisedScaler > ds =
+                     PrepareDenoisedScaler( p.width, p.height, p.upscaledWidth, p.upscaledHeight );
+diff --git a/Source/Metal/MetalTextureManager.mm b/Source/Metal/MetalTextureManager.mm
+index 0deb12b..912fd3a 100644
+--- a/Source/Metal/MetalTextureManager.mm
++++ b/Source/Metal/MetalTextureManager.mm
+@@ -189,7 +189,7 @@ RTGL1::MetalTextureManager::MetalTextureManager( id< MTLDevice >       _device,
+     // Debug: RTGL1_METAL_NO_RESIDENCY_SET=1, to list all textures in useResources instead
+     if( !std::getenv( "RTGL1_METAL_NO_RESIDENCY_SET" ) )
+     {
+-        if( @available( macOS 15.0, * ) )
++        if( @available( macOS 15.0, iOS 18.0, * ) )
+         {
+             MTLResidencySetDescriptor* d = [MTLResidencySetDescriptor new];
+             d.label                      = @"RTGL1 textures";
+@@ -246,7 +246,7 @@ RTGL1::MetalTextureManager::MetalTextureManager( id< MTLDevice >       _device,
+ 
+ RTGL1::MetalTextureManager::~MetalTextureManager()
+ {
+-    if( @available( macOS 15.0, * ) )
++    if( @available( macOS 15.0, iOS 18.0, * ) )
+     {
+         if( residencySet )
+         {
+@@ -346,7 +346,7 @@ id< MTLSamplerState > RTGL1::MetalTextureManager::GetSampler( SamplerManager::Ha
+     desc.tAddressMode           = ToMetal( addressV );
+     desc.maxAnisotropy          = 8;
+     desc.supportArgumentBuffers = YES;
+-    if( @available( macOS 26.0, * ) )
++    if( @available( macOS 26.0, iOS 26.0, * ) )
+     {
+         desc.lodBias = mipLodBias;
+     }
+@@ -848,7 +848,7 @@ const std::vector< id< MTLResource > >& RTGL1::MetalTextureManager::ResourcesToU
+         return LiveTextures();
+     }
+ 
+-    if( @available( macOS 15.0, * ) )
++    if( @available( macOS 15.0, iOS 18.0, * ) )
+     {
+         if( residencyDirty )
+         {
+diff --git a/Source/Metal/Tools/CMakeLists.txt b/Source/Metal/Tools/CMakeLists.txt
+new file mode 100644
+index 0000000..710c11b
+--- /dev/null
++++ b/Source/Metal/Tools/CMakeLists.txt
+@@ -0,0 +1,26 @@
++cmake_minimum_required(VERSION 3.20)
++project(RTGL1ShaderTools LANGUAGES CXX)
++
++# SPIRV-Cross: a source checkout (RG_SPIRV_CROSS_DIR), or an installed package
++set(RG_SPIRV_CROSS_DIR "" CACHE PATH "SPIRV-Cross source directory (otherwise, an installed package is used)")
++if (RG_SPIRV_CROSS_DIR)
++    set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_SHARED OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_STATIC ON CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_HLSL OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_REFLECT OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
++    set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
++    add_subdirectory("${RG_SPIRV_CROSS_DIR}" spirv-cross EXCLUDE_FROM_ALL)
++else()
++    find_package(spirv_cross_core CONFIG REQUIRED)
++    find_package(spirv_cross_glsl CONFIG REQUIRED)
++    find_package(spirv_cross_msl CONFIG REQUIRED)
++endif()
++add_executable(SpirvToMsl "${CMAKE_CURRENT_LIST_DIR}/SpirvToMsl.cpp")
++set_property(TARGET SpirvToMsl PROPERTY CXX_STANDARD 20)
++# the static SPIRV-Cross libraries aren't built with LTO
++set_property(TARGET SpirvToMsl PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
++target_link_libraries(SpirvToMsl PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+diff --git a/Source/Metal/Tools/SpirvToMsl.cpp b/Source/Metal/Tools/SpirvToMsl.cpp
+index 3df0484..b375efb 100644
+--- a/Source/Metal/Tools/SpirvToMsl.cpp
++++ b/Source/Metal/Tools/SpirvToMsl.cpp
+@@ -34,6 +34,8 @@
+ #include <spirv_msl.hpp>
+ 
+ #include <cstdio>
++#include <cstring>
++#include <string_view>
+ #include <fstream>
+ #include <iterator>
+ #include <string>
+@@ -72,10 +74,10 @@ std::string StripSuffix( std::string s, std::string_view suffix )
+ 
+ int main( int argc, char* argv[] )
+ {
+-    if( argc != 5 )
++    if( argc != 5 && argc != 6 )
+     {
+         fprintf( stderr,
+-                 "Usage: %s <input.spv> <output.metal> <entry point name> <output local size .txt>\n",
++                 "Usage: %s <input.spv> <output.metal> <entry point name> <output local size .txt> [macos|ios]\n",
+                  argv[ 0 ] );
+         return 1;
+     }
+@@ -85,6 +87,13 @@ int main( int argc, char* argv[] )
+         auto msl = spirv_cross::CompilerMSL{ ReadSpirv( argv[ 1 ] ) };
+ 
+         auto opts                                 = msl.get_msl_options();
++        const std::string_view platform = argc == 6 ? argv[ 5 ] : "macos";
++        if( platform != "ios" && platform != "macos" )
++        {
++            throw std::runtime_error( "Expected shader platform ios or macos" );
++        }
++        opts.platform = platform == "ios" ? spirv_cross::CompilerMSL::Options::iOS
++                                          : spirv_cross::CompilerMSL::Options::macOS;
+         opts.set_msl_version( 3, 1 );
+         opts.argument_buffers                     = true;
+         opts.argument_buffers_tier                = spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier2;

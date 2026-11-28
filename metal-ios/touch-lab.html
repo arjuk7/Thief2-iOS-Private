@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Thief II · touch study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111b1e;color:#e6eee7;font:15px/1.45 system-ui,sans-serif}header,footer{display:flex;align-items:center;gap:12px;padding:8px max(16px,env(safe-area-inset-left));flex-wrap:wrap}header strong{font-family:Georgia,serif;font-size:21px}select,button{background:#20333a;border:1px solid #537178;color:#ecf1ea;padding:6px 10px;font:inherit;border-radius:7px}button:focus-visible,select:focus-visible{outline:2px solid #ffd788}#field{position:relative;height:max(290px,calc(100svh - 105px));max-height:720px;margin:0 max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid #4d6767;border-radius:16px;background-color:#19292c;background-image:linear-gradient(transparent 95%,#294043 95%),linear-gradient(90deg,transparent 95%,#294043 95%);background-size:32px 32px}#field .zone{position:absolute;inset:0 50% 0 0;display:grid;place-items:center;color:#6f8a88;pointer-events:none;letter-spacing:.14em;font-size:12px}#field .right{inset:0 0 0 50%;border-left:1px dashed #4b6565}.action{position:absolute;transform:translate(-50%,-50%);min-width:44px;height:44px;touch-action:none;color:#e4ece5;background:#263e43eb;border-color:#6a8783;font-weight:600;font-size:12px}.pressed{background:#875d23;color:white}.lean{border-style:dashed}.status{position:absolute;top:2%;left:22%;width:55%;text-align:center;font-variant-numeric:tabular-nums;font-size:12px;pointer-events:none;color:#d3dccc}.gem{position:absolute;left:45%;bottom:4px;width:10%;text-align:center;pointer-events:none;color:#ecd297;font-size:11px}.wheel{position:absolute;z-index:5;pointer-events:none;transform:translate(-50%,-50%);background:#1d3034f7;border:2px solid #d7b772;box-shadow:0 0 0 13px #0d161680;border-radius:100%;width:106px;height:106px;display:grid;place-items:center;color:#fbe3ad;text-align:center;font-weight:650;font-size:12px}.aim{position:absolute;left:50%;top:50%;width:10px;height:10px;border:1px solid #eed59d;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none}footer{font-size:12px;align-items:flex-start}#msg{color:#f3d49a}aside{padding:0 18px 24px;color:#abbbba;max-width:80ch;font-size:14px}@media(orientation:portrait){#field{height:45svh;min-height:320px}header{gap:7px}.action{min-width:38px;padding:3px;font-size:10px}}@media(min-width:960px){#field{margin-inline:auto;max-width:1100px}}
+</style>
+<header><strong>Thief II touch study</strong><label>Layout <select id="profile"><option value="a">A · upper controls</option><option value="b" selected>B · thumb reach</option></select></label><button id="reset">Reset trial</button><button id="download">Export events</button></header>
+<div id="field" aria-label="Landscape touch surface"><span class="zone">MOVE</span><span class="zone right">SWIPE LOOK</span><span id="aim" class="aim"></span><span class="status" id="status"></span><span class="gem">LIGHT GEM</span><output id="wheel" class="wheel" hidden></output></div>
+<footer><b id="msg" aria-live="polite">Start in landscape. Move with one thumb and aim with the other.</b></footer><aside>Use two thumbs on a touchscreen. Double-tap open look space to crouch. Double-tap an upper corner to lean or straighten. Hold Weapons and slide through a direction, or double-tap it to stow. Hold Items to choose, then press Use item explicitly. Holding Attack allows drag aim. With the bow drawn, slide onto Stow to cancel or release elsewhere to fire. This input exercise simulates these commands. Mission timing, AI and GPU performance require the native build. Events stay on this device.</aside>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),field=el('field'),wheel=el('wheel');
+const layout={
+ left:['Lean L',7,9,7,9],right:['Lean R',93,9,93,9],weapons:['Weapons',15,35,14,45],items:['Items',88,86,89,86],
+ attack:['Attack',91,27,86,57],use:['Use item',80,27,73,72],stow:['Stow',75,47,73,43]
+};
+const weaponList=['Bow','Blackjack','Sword','Unarmed'],items=['Pick A','Key','Pick B','Potion'];
+let touches=new Map(),last=new Map(),buttons={},events=[],moving=false,crouch=false,lean='Centre',weapon='Bow',item='Pick A',drawing=false,view=[0,0],selectedRing=null;
+wheel.style.display='none';
+function log(action,detail=''){events.push({ms:Math.round(performance.now()),profile:el('profile').value,action,detail});el('msg').textContent=action+(detail?' · '+detail:'');}
+function show(){if(buttons.stow)buttons.stow.hidden=!drawing;el('status').textContent=[moving?'Moving':'Still',crouch?'Crouched':'Standing',lean,weapon,item,drawing?'Drawn':''].filter(Boolean).join(' / ');el('aim').style.left=(50+Math.max(-22,Math.min(22,view[0]/12)))+'%';el('aim').style.top=(50+Math.max(-25,Math.min(25,view[1]/9)))+'%';}
+function place(){const b=el('profile').value==='b';for(const [name,v] of Object.entries(layout)){let node=buttons[name];if(!node){node=document.createElement('button');node.textContent=v[0];node.className='action'+(['left','right'].includes(name)?' lean':'');node.dataset.act=name;field.append(node);buttons[name]=node;}node.style.left=v[b?3:1]+'%';node.style.top=v[b?4:2]+'%';}}
+function hideRing(){selectedRing=null;wheel.style.display='none';}
+function ring(p){if(selectedRing!==null||!touches.has(p.id))return;selectedRing=p.id;p.ring=true;last.delete(p.action);wheel.style.left=p.sx+'px';wheel.style.top=p.sy+'px';wheel.style.display='grid';wheel.textContent='Choose direction';log('Wheel opened',p.action);}
+function clearInputs(){for(const p of touches.values())clearTimeout(p.timer);touches.clear();last.clear();hideRing();drawing=moving=false;for(const b of Object.values(buttons))b.classList.remove('pressed');show();}
+function reset(){clearInputs();lean='Centre';crouch=false;weapon='Bow';item='Pick A';view=[0,0];events=[];show();log('New trial');}
+function pair(action,x,y,now){let prev=last.get(action);last.clear();if(prev&&now-prev.t<=300&&Math.hypot(x-prev.x,y-prev.y)<=24)return true;last.set(action,{t:now,x,y});return false;}
+function local(e){const r=field.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
+field.addEventListener('pointerdown',e=>{if(e.button!==0)return;const [x,y]=local(e);const a=e.target.closest('[data-act]')?.dataset.act||(x<field.clientWidth*.45?'move':'look');
+ if(touches.has(e.pointerId)||Array.from(touches.values()).some(p=>p.action===a))return;
+ if(!['look','weapons','left','right'].includes(a)||!last.has(a))last.clear();
+ const p={id:e.pointerId,action:a,sx:x,sy:y,x,y,drag:false,t:performance.now(),choice:-1};touches.set(p.id,p);field.setPointerCapture(p.id);buttons[a]?.classList.add('pressed');
+ if(a==='weapons'||a==='items')p.timer=setTimeout(()=>ring(p),a==='weapons'?180:350);
+ if(a==='attack'){drawing=true;log(weapon==='Bow'?'Bow drawn':'Attack held',weapon);}
+ if(a==='move'){moving=true;log('Movement owned');}if(a==='look')log('Look owned');show();});
+field.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;const [x,y]=local(e),dx=x-p.x,dy=y-p.y;p.x=x;p.y=y;
+ const travel=Math.hypot(x-p.sx,y-p.sy);if(travel>8)p.drag=true;
+ if(p.action==='weapons'&&travel>18&&!p.ring)ring(p);
+ if(p.ring){const opts=p.action==='weapons'?weaponList:items;p.choice=travel<16?-1:(Math.round(Math.atan2(x-p.sx,-(y-p.sy))/(Math.PI/2))+4)%4;wheel.textContent=p.choice<0?'Cancel':opts[p.choice];}
+ if(p.action==='look'||p.action==='attack'){view[0]+=dx;view[1]+=dy;if(moving&&p.drag&&!p.simultaneous){p.simultaneous=true;log('Concurrent move and aim');}}show();});
+function finish(e,cancel){const p=touches.get(e.pointerId);if(!p)return;const [x,y]=local(e);clearTimeout(p.timer);touches.delete(p.id);buttons[p.action]?.classList.remove('pressed');const a=p.action;const now=performance.now(),short=!p.drag&&Math.hypot(x-p.sx,y-p.sy)<=8&&now-p.t<=230;
+ if(cancel){last.clear();if(p.ring)hideRing();if(a==='attack')drawing=false;if(a==='move')moving=false;log('Contact cancelled',a);show();return;}
+ if(p.ring){const vx=x-p.sx,vy=y-p.sy;if(Math.hypot(vx,vy)>=16){const index=(Math.round(Math.atan2(vx,-vy)/(Math.PI/2))+4)%4;if(a==='weapons')weapon=weaponList[index];else item=items[index];log('Selected',a==='weapons'?weapon:item);}else log('Wheel cancelled');hideRing();}
+ else if(a==='attack'){const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-act]')?.dataset.act;if(drawing){if(hit==='stow'){weapon='Unarmed';log('Draw cancelled');}else log(weapon==='Bow'?'Arrow fired':'Attack released',weapon);}drawing=false;}
+ else if(a==='stow'&&short&&drawing){drawing=false;weapon='Unarmed';log('Draw cancelled');}
+ else if(a==='use'&&short)log('Used selected item',item);
+ else if(a==='move'){moving=false;log('Movement released');}
+ else if(short&&['look','left','right','weapons'].includes(a)&&pair(a,x,y,now)){if(a==='look'){crouch=!crouch;log('Crouch toggled');}else if(a==='weapons'){drawing=false;weapon='Unarmed';log('Double-tap stow');}else{const wanted=a==='left'?'Lean left':'Lean right';lean=lean===wanted?'Centre':wanted;log('Lean changed',lean);}}
+ else if(p.drag){last.clear();if(a==='look')log('Look released',Math.round(x-p.sx)+', '+Math.round(y-p.sy));}show();}
+field.addEventListener('pointerup',e=>finish(e,false));field.addEventListener('pointercancel',e=>finish(e,true));field.addEventListener('lostpointercapture',e=>{if(touches.has(e.pointerId))finish(e,true);});
+window.addEventListener('blur',clearInputs);document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInputs();});window.addEventListener('resize',clearInputs);
+el('reset').onclick=reset;el('profile').onchange=()=>{place();reset();};
+el('download').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({layout:el('profile').value,width:field.clientWidth,height:field.clientHeight,events},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='thief-touch-trial.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};place();reset();
+</script></html>

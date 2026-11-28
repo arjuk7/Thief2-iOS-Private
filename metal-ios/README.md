@@ -1,0 +1,56 @@
+# Thief II on iPhone and iPad
+
+This package contains two source patches, a host shader build, an iPhone framework build script and a two-thumb layout exercise. It targets the Mac release v2026.11.23.3 and the companion renderer's Thief branch. The existing private Build 58 plus touch port is the integration destination. That checkout was unavailable in this session. These changes have not produced an IPA or a device benchmark.
+
+[Read the seven-page control study](docs/Thief-II-iOS-Control-Study.pdf) · [Open the touch exercise source](touch-lab.html)
+
+From a clone of this repository, change to `metal-ios/` before running the commands below. The scripts fetch the pinned upstream source trees and apply the included patches.
+
+## Reproduce the shader build
+
+Use Git, a C++20-capable host toolchain, Make, CMake, Python 3 and a host glslangValidator or glslang. Set GLSLANG_VALIDATOR to the executable's absolute path when needed.
+
+```sh
+bash prepare-sources.sh ./work
+bash build-renderer.sh ./work shaders
+```
+
+The preparation script pins all three revision IDs and applies each patch to its own donor. It can be rerun in the same checkout. The renderer's pinned Thief branch already contains the game-specific Metal changes. Applying the numbered Mac release patches again would duplicate changes.
+
+The host step translates the shader sources for SPIRV-Cross's iOS platform. Both the native Metal shader compiler and linker require Apple's toolchain. The host output includes Metal source, workgroup sizes and available intersector variants. The per-file SHA-256 list records the reference Linux output and pins the glslang and SPIRV-Cross versions used here. Compiler-version differences can change these hashes.
+
+## Build the device framework
+
+On a Mac with Xcode 26 or newer and its Metal compiler installed, use the same working directory.
+
+```sh
+bash build-renderer.sh ./work device
+```
+
+The script builds the translator for the host, builds RTGL1 for arm64 iPhoneOS with iOS 17 as the separate framework deployment floor and checks the Mach-O platform. It prepares the Metal shaders inside RTGL1.framework beside the binary. The device step is provided for the next Apple runner and remains unverified. The classic app can retain its own existing deployment floor.
+
+## Integrate into the private game
+
+1. Recover the current Build 58 + Nov 25 touch checkout. Record its HEAD and the current device build procedure. Keep its iOS platform, touch, import, save and controller paths. The private phase 55 runner is useful for historical tests. Its CI workflow checkout is insufficient as a game source tree.
+2. Port the Mac engine hooks used by `src/unixsrc/render/rtgl1.cpp` into the matching private engine paths. Trace the world cell geometry, objects and skinned actors, light list, texture lifetime, camera, HUD and legacy 2D compositing. Connect the donor’s render interface when RT is active and retain the existing GLES3 surface and touch path everywhere else. The Mac-side patches apply to their pinned donors. The private target needs a source-level merge.
+3. Embed and sign the framework inside the app at `Frameworks/RTGL1.framework`. Stage `renderer/Tools/BlueNoise_LDR_RGBA_128.ktx2` at `rt/BlueNoise_LDR_RGBA_128.ktx2` in the bundle. The patched donor looks up the executable in the embedded framework and the compute shader libraries beside it. Audit any optional material tables and renderer data used by the selected asset profile. Use each player's own game installation for mission data.
+4. Add Classic/GLES3/Metal choices to the private launcher or pause menu according to the available backends. Initialize a fresh install with the existing GLES3 lights and shadows. Set THIEF_RT only for explicit full-RT requests. Check iOS version, Metal device and tier-2 argument buffers before offering full RT, then confirm framework, shader and acceleration-structure creation. A failed switch must restore the working drawable and surface a useful reason. Preserve settings and saves across switches. Keep an accessible startup renderer selector for recovery.
+5. The donor patch exposes 14 live settings, pages them in a points-based touch panel and reuses the existing value, mutation and save functions. The standalone donor entry appears at top centre when RT is active. In the private target, expose that panel from Pause > Graphics, route its SDL finger events before gameplay, and release prior input owners when entering or leaving. Test touch, synthesized mouse and controller events together. Round-trip custom layouts and physical controller glyphs.
+6. Preserve both original and traced stealth visibility. The patch chooses original light-gem and guard calculations by default on iOS. Manual graphics changes and presets leave this choice independent. Full RT Low initially requests 540p output before internal scaling, 30 fps pacing and a 30 fps resolution target. All mobile presets are provisional until warmed-device measurements exist.
+
+## Verify the result
+
+Two independently prepared shader builds produced identical contents for all 134 output files. In Chromium, 11 interaction checks passed for each of the two touch layouts. A Linux host test exercised the actual iOS graphics-panel handlers with an SDL dummy window, including opening and closing the panel, changing frame rate by touch, paging, preserving guard visibility across a preset change, and reloading saved values. Results are in `evidence/`. To rerun the panel test after preparing the donors, install the Linux SDL2 and zlib development packages, pkg-config and g++, then run `bash check-settings-linux.sh ./work`. Physical touch comfort, linking with the Apple SDK, hardware rendering and frame time still need device validation.
+
+The [control study](docs/Thief-II-iOS-Control-Study.pdf) describes the real mission route and pass criteria. The HTML exercise runs locally in a browser with JavaScript enabled. Use landscape and two simultaneous touch contacts. It covers walk/look ownership, crouch, corner lean, the weapon wheel, stow, bow cancel and explicit item use. It emits a local JSON event log on request. It does not simulate mission AI, shadows, lockpicking or traversal.
+
+For the first native comparison, use an identical save and exposure. Capture a moving lamp or opening door, a moving caster, a water arrow extinguishing a torch and indirect light or reflections from an off-screen surface. Confirm HUD and light gem readability and compare actual guard response with each visibility mode. Record native device/OS, build SHA, requested/effective backend, internal/output resolution and frame timings after 15 minutes. Subsequent tests cover suspend/resume, rotation, memory pressure, renderer fallback and the touch tasks.
+
+Use the same build scripts for Codemagic, Azure Pipelines, Bitrise or an authorized GitHub runner. Select one compatible runner with available capacity, distribute privately, and build the unsigned IPA from the integrated app. No remote job was launched here.
+
+## Sources
+
+- Mac engine at [7b9cabc](https://github.com/loui1989/thief-rt-mac/tree/7b9cabc233d665291412123c323f18fef7faef64)
+- Metal renderer at [871a144](https://github.com/loui1989/RayTracedGL1/tree/871a1445353123235e360fc83cd42ad6cedafb93)
+- Translator libraries at [7affe74](https://github.com/KhronosGroup/SPIRV-Cross/tree/7affe74d77f93a622bb5002789d5332d32e512ee)
+- Historical control tests at [phase 55](https://github.com/arjuk7/Thief2-iOS-Private/blob/7035a65d1b8e82c5afe675945e07106a7f7564ec/.github/workflows/thief2-phase55.yml)
