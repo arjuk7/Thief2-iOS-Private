@@ -1,0 +1,38 @@
+name: iPhone Metal renderer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/iphone-metal.yml'
+      - 'metal-ios/rtgl1-ios.patch'
+      - 'metal-ios/build-renderer.sh'
+permissions:
+  contents: read
+concurrency:
+  group: iphone-metal
+  cancel-in-progress: false
+jobs:
+  framework:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host shader translator dependencies
+        run: |
+          command -v glslangValidator || command -v glslang || brew install glslang
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build device framework
+        working-directory: metal-ios
+        run: |
+          bash prepare-sources.sh "$RUNNER_TEMP/thief-metal"
+          BUILD_JOBS=3 bash build-renderer.sh "$RUNNER_TEMP/thief-metal" device
+          frame=$(find "$RUNNER_TEMP/thief-metal/iphone" -type d -name RTGL1.framework -print -quit)
+          ditto -c -k --keepParent "$frame" "$RUNNER_TEMP/RTGL1-iphoneos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RTGL1-iphoneos
+          path: ${{ runner.temp }}/RTGL1-iphoneos.zip
+          if-no-files-found: error
