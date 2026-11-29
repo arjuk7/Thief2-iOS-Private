@@ -1,5 +1,6 @@
 """Extract interface and optional mission files for QA from the public Thief II demo."""
 import hashlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,3 +36,25 @@ with tempfile.TemporaryDirectory() as temp:
                 subprocess.run(["/usr/bin/tar", "-xOf", cabinet, entry], stdout=out, check=True)
         for required in ("miss11.mis", "dark.gam", "obj.crf", "fam.crf"):
             assert (game / required).stat().st_size > 0, required
+
+        # The prerelease demo overrides AI body dimensions with the 1.0 table.
+        # The retail engine requires 1.1 and has defaults for an absent table.
+        # Drop just its directory entry from the runner's temporary gamesys.
+        gamesys = game / "dark.gam"
+        blob = bytearray(gamesys.read_bytes())
+        toc, = struct.unpack_from("<I", blob)
+        count, = struct.unpack_from("<I", blob, toc)
+        table = toc + 4
+        assert table + count * 20 == len(blob)
+        matches = []
+        for i in range(count):
+            pos = table + i * 20
+            label, offset, size = struct.unpack_from("<12sII", blob, pos)
+            if label.split(b"\0")[0] == b"AICRTSZ":
+                assert size == 64 and struct.unpack_from("<II", blob, offset + 12) == (1, 0)
+                matches.append(pos)
+        pos, = matches
+        del blob[pos:pos+20]
+        struct.pack_into("<I", blob, toc, count-1)
+        gamesys.write_bytes(blob)
+        print("Demo QA uses retail default AI body dimensions; original mission data retained.")

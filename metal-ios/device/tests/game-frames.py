@@ -23,7 +23,9 @@ log = docs / "Thief2-last-launch.log"
 for mode in ("original", "enhanced"):
     for stage in ("menu", "mission"):
         opts = "\nskip_intro\n"
-        env = dict(os.environ, SIMCTL_CHILD_THIEF_TEST_RENDERER=mode)
+        diagnostic = data / "tmp" / f"{mode}-{stage}.log"
+        env = dict(os.environ, SIMCTL_CHILD_THIEF_TEST_RENDERER=mode,
+                   SIMCTL_CHILD_DARK_DIAGNOSTICS_PATH=str(diagnostic))
         capture = data / "tmp" / f"{mode}-world.ppm"
         launch_args = ["skip_intro"]
         if stage == "mission":
@@ -38,6 +40,12 @@ for mode in ("original", "enhanced"):
         while time.monotonic() < deadline:
             time.sleep(4)
             content = log.read_text(errors="replace") if log.is_file() else ""
+            if diagnostic.exists():
+                errors = [line for line in diagnostic.read_text(errors="replace").splitlines()
+                          if "] ERROR " in line and any(name in line for name in
+                              ("file-variable", "mission-data", "chunk-reader", "world-reader"))]
+                if errors:
+                    raise SystemExit(f"{mode} {stage}: " + "\n".join(errors[:8]))
             if "[iphone GL] drawable framebuffer=" not in content:
                 continue
             if stage == "mission" and ("OpenGL: picture taken" not in content or not capture.exists()):
