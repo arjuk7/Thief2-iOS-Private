@@ -1,0 +1,30 @@
+name: Diagnose world rendering on iPhone
+on:
+  push:
+    branches: [qa/iphone63-world-frames]
+permissions:
+  contents: read
+jobs:
+  frames:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/thief/package/Payload/Thief2.app
+          key: thief-sim-63-ARM64-979432865935f26a5a15980e2137ad86f4a84bd3721faa7ddf25980cd85e2e14
+          fail-on-cache-miss: true
+      - name: Measure game and display buffers
+        run: |
+          set -eu
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; ds=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(ds,reverse=True) for d in ds[k] if "iOS" in k and d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid"
+          tests=metal-ios/device/tests
+          python3 "$tests/demo-interface.py" "$RUNNER_TEMP/reference.crf" "$RUNNER_TEMP/demo-game"
+          swiftc "$tests/visible-frame.swift" -o "$RUNNER_TEMP/visible-frame"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$RUNNER_TEMP/thief/package/Payload/Thief2.app"
+          python3 "$tests/diagnose-world.py" "$udid"
