@@ -113,7 +113,7 @@ static V point(int face, float x, float y, float z) {
     return p;
 }
 static constexpr int corners[][2]={{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
-static void shadow(GLuint map, int slot, int face, float offset, bool blocked) {
+static void renderShadowFace(GLuint map, int slot, int face, float offset, bool blocked) {
     glBindFramebuffer(GL_FRAMEBUFFER,depthFbo);
     GLenum none=GL_NONE; glDrawBuffers(1,&none); glReadBuffer(GL_NONE);
     glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,map,0,slot*6+face);
@@ -157,11 +157,11 @@ int main() {
     for(int face=0;face<6;++face) {
         int w=1, o=0;
         // Clear the other faces. A wrong layer will leave the blocker invisible.
-        for(int i=0;i<6;++i) {shadow(worldMap,w,i,0,false);shadow(objectMap,o,i,0,false);}
+        for(int i=0;i<6;++i) {renderShadowFace(worldMap,w,i,0,false);renderShadowFace(objectMap,o,i,0,false);}
         auto lit=receiver(face,w,o);
-        shadow(worldMap,w,face,0.25f,true);
+        renderShadowFace(worldMap,w,face,0.25f,true);
         auto wall=receiver(face,w,o);
-        shadow(worldMap,w,face,0,false); shadow(objectMap,o,face,0.75f,true);
+        renderShadowFace(worldMap,w,face,0,false); renderShadowFace(objectMap,o,face,0.75f,true);
         auto moved=receiver(face,w,o);
         std::printf("face %d  lit %d/%d  wall %d/%d  object %d/%d\n",face,lit[0],lit[1],wall[0],wall[1],moved[0],moved[1]);
         check(lit[0]>100 && lit[1]>100 && wall[0]<30 && wall[1]>100 &&
