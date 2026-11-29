@@ -32,7 +32,7 @@ jobs:
           git init -q "$engine"
           git -C "$engine" fetch -q --depth=1 https://github.com/loui1989/thief-rt-mac.git 7b9cabc233d665291412123c323f18fef7faef64
           git -C "$engine" checkout -q --detach FETCH_HEAD
-          for patch in metal-ios/engine-ios.patch metal-ios/device/engine-device.patch metal-ios/device/enhanced-lighting.patch; do
+          for patch in metal-ios/engine-ios.patch metal-ios/device/engine-device.patch metal-ios/device/enhanced-lighting.patch metal-ios/device/presentation.patch metal-ios/device/phone-shadows.patch; do
             git -C "$engine" apply "$GITHUB_WORKSPACE/$patch"
           done
           tests=metal-ios/device/tests

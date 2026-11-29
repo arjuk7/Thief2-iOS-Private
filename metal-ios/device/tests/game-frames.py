@@ -1,5 +1,6 @@
 """Exercise the actual menu and mission presentation in both ES modes on a fresh simulator."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -52,8 +53,10 @@ for mode in ("original", "enhanced"):
             if stage == "mission":
                 if "OpenGL: picture taken" not in content or not capture.exists():
                     continue
-                if mode == "enhanced" and not ("shadows drawn this frame" in content):
+                if mode == "enhanced" and not re.search(r"\[iphone shadows\].*casterLights=[1-9]\d* models=[1-9]\d* creatures=\d+ triangles=[1-9]", content):
                     continue
+                if mode == "enhanced":
+                    print(next(line for line in content.splitlines() if re.search(r"casterLights=[1-9]", line)), flush=True)
                 print(next(line for line in content.splitlines() if "OpenGL: picture taken" in line), flush=True)
                 subprocess.run([str(temp / "visible-frame"), str(capture), stage], check=True)
             screen = temp / f"{mode}-{stage}.png"

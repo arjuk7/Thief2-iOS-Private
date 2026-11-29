@@ -16,6 +16,7 @@ git -C "$root/engine" apply --reverse --check "$device/guest-resources.patch" 2>
 git -C "$root/engine" apply --reverse --check "$device/enhanced-lighting.patch" 2>/dev/null || git -C "$root/engine" apply "$device/enhanced-lighting.patch"
 git -C "$root/engine" apply --reverse --check "$device/presentation.patch" 2>/dev/null || git -C "$root/engine" apply "$device/presentation.patch"
 git -C "$root/engine" apply --reverse --check "$device/touch-wheel.patch" 2>/dev/null || git -C "$root/engine" apply "$device/touch-wheel.patch"
+git -C "$root/engine" apply --reverse --check "$device/phone-shadows.patch" 2>/dev/null || git -C "$root/engine" apply "$device/phone-shadows.patch"
 cp "$device/phone_touch.inl" "$device/PhoneControls.h" "$src/unixsrc/render/"
 for entry in "src/dark/drkinvui.cpp phone_inventory.inl" "src/framewrk/gen_bind.cpp phone_motion.inl"; do
   read -r unit bridge <<< "$entry"

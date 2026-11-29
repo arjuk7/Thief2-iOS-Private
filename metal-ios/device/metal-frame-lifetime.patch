@@ -1,0 +1,205 @@
+--- a/Source/Metal/MetalDevice.mm
++++ b/Source/Metal/MetalDevice.mm
+@@ -1576,6 +1576,29 @@
+ 
+ }
+ 
++// Each acquired frame owns one permit until its final submission takes it.
++// Keep the ring index on an abandoned frame. A render command already sent
++// to the GPU must finish before its buffers can be reused for the retry.
++namespace {
++struct MetalFrameLease {
++    bool& started;
++    uint32_t& index;
++    dispatch_semaphore_t semaphore;
++    id<MTLCommandBuffer> submitted{nil};
++    bool transferred{false};
++    bool keptForDraw{false};
++    ~MetalFrameLease() {
++        if (keptForDraw) return;
++        started = false;
++        if (transferred) {
++            index = (index + 1) % RTGL1::MAX_FRAMES_IN_FLIGHT;
++        } else {
++            if (submitted) [submitted waitUntilCompleted];
++            dispatch_semaphore_signal(semaphore);
++        }
++    }
++};
++}
+ struct RTGL1::MetalDevice::Impl
+ {
+     id< MTLDevice >       device{ nil };
+@@ -1829,6 +1852,11 @@
+       // generated): released with the block instead
+       @autoreleasepool {
+         id< MTLCommandBuffer > pc = NewCommandBuffer( q );
++        if (!pc) {
++            fprintf(stderr, "Metal: no command buffer for asynchronous presentation\n");
++            dispatch_semaphore_signal(sem);
++            return;
++        }
+         pc.label                  = @"RTGL1 present";
+ 
+         auto l_blit = [ & ]( id< CAMetalDrawable > drawable, id< MTLTexture > src, NSString* label ) {
+@@ -2249,11 +2277,22 @@
+     }
+ 
+     const auto tWait = Impl::CpuProfile::Clock::now();
++#if TARGET_OS_IOS
++    if (dispatch_semaphore_wait(impl->frameSemaphore, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) {
++        fprintf(stderr, "[iphone Metal] frame %llu waiting on GPU slot %u\n",
++                (unsigned long long)impl->frameCounter, impl->frameIndex);
++        throw RgException(RG_RESULT_GRAPHICS_API_ERROR, "Previous iPhone frame still in flight");
++    }
++#else
+     dispatch_semaphore_wait( impl->frameSemaphore, DISPATCH_TIME_FOREVER );
++#endif
+     impl->frameStarted = true;
++    MetalFrameLease lease{impl->frameStarted, impl->frameIndex, impl->frameSemaphore};
+     const auto tStart = Impl::CpuProfile::Clock::now();
+     impl->cpu.waitFrame += Impl::CpuProfile::Ms( tWait, tStart );
+ 
++#if !TARGET_OS_IOS
++    // On iOS the SDL view and app select the integral drawable size and render cap.
+     // follow the window size, so the application doesn't need to resize the drawable
+     CGSize size  = impl->layer.bounds.size;
+     CGFloat scale = impl->layer.contentsScale;
+@@ -2264,7 +2303,6 @@
+         impl->layer.drawableSize = drawableSize;
+     }
+ 
+-#if !TARGET_OS_IOS
+     impl->layer.displaySyncEnabled = !!pInfo->vsync;
+ #endif
+     impl->vsyncHalfRate            = pInfo->vsync == RG_VSYNC_HALF_RATE;
+@@ -2331,6 +2369,7 @@
+ 
+     impl->cpu.startFrameEnd = Impl::CpuProfile::Clock::now();
+     impl->cpu.startFrame += Impl::CpuProfile::Ms( tStart, impl->cpu.startFrameEnd );
++    lease.keptForDraw = true;
+ }
+ 
+ void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
+@@ -2346,6 +2385,7 @@
+         throw RgException( RG_RESULT_FRAME_WASNT_STARTED );
+     }
+ 
++    MetalFrameLease lease{impl->frameStarted, impl->frameIndex, impl->frameSemaphore};
+     const auto tDraw = Impl::CpuProfile::Clock::now();
+     impl->cpu.betweenFrames += Impl::CpuProfile::Ms( impl->cpu.startFrameEnd, tDraw );
+     // print the profile every 2 seconds, whatever the frame rate
+@@ -2373,6 +2413,7 @@
+     @autoreleasepool
+     {
+         id< MTLCommandBuffer > cmd = NewCommandBuffer( impl->queue );
++        if (!cmd) throw RgException(RG_RESULT_GRAPHICS_API_ERROR, "Could not allocate render command buffer");
+         cmd.label                  = @"RTGL1 frame";
+ 
+         const CGSize   drawableSize = impl->layer.drawableSize;
+@@ -3223,31 +3264,18 @@
+         uint32_t        captureWidth = 0, captureHeight = 0;
+ 
+ #if TARGET_OS_IOS
+-        // One asynchronous centre sample after scene startup. Exclude the HUD at the edges.
+-        static unsigned tracedFrames = 0;
+-        if (rtPath && ++tracedFrames == 8 && toPresent && toPresent.width >= 16 && toPresent.height >= 16 &&
+-            toPresent.pixelFormat == MTLPixelFormatRGBA16Float) {
+-            constexpr NSUInteger stride = 256, side = 16;
+-            id<MTLBuffer> samples = [impl->device newBufferWithLength:stride * side options:MTLResourceStorageModeShared];
+-            if (samples) {
+-                id<MTLBlitCommandEncoder> probe = [cmd blitCommandEncoder];
+-                [probe copyFromTexture:toPresent sourceSlice:0 sourceLevel:0
+-                          sourceOrigin:MTLOriginMake(toPresent.width / 2 - 8, toPresent.height / 2 - 8, 0)
+-                            sourceSize:MTLSizeMake(side, side, 1) toBuffer:samples destinationOffset:0
+-                 destinationBytesPerRow:stride destinationBytesPerImage:stride * side];
+-                [probe endEncoding];
+-                [cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+-                    if (cb.status != MTLCommandBufferStatusCompleted) return;
+-                    unsigned lit = 0;
+-                    for (NSUInteger y = 0; y < side; ++y) {
+-                        const auto *row = reinterpret_cast<const __fp16 *>(
+-                            static_cast<const uint8_t *>(samples.contents) + y * stride);
+-                        for (NSUInteger x = 0; x < side; ++x)
+-                            if (row[4*x] > 0.002f || row[4*x+1] > 0.002f || row[4*x+2] > 0.002f) ++lit;
+-                    }
+-                    fprintf(stderr, "[iphone Metal] world centre above black: %u/256 samples\n", lit);
+-                }];
+-            }
++        static uint64_t tracedFrames = 0;
++        const uint64_t worldFrame = rtPath ? ++tracedFrames : 0;
++        if (!rtPath) tracedFrames = 0;
++        const bool traceProgress = worldFrame && (worldFrame <= 8 || worldFrame == 16 || worldFrame % 60 == 0);
++        if (traceProgress) {
++            fprintf(stderr, "[iphone Metal] world frame %llu encoded at %ux%u, output %ux%u\n",
++                    (unsigned long long)worldFrame, renderWidth, renderHeight, width, height);
++            [cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++                fprintf(stderr, "[iphone Metal] world frame %llu GPU %ld, %.1f ms\n",
++                        (unsigned long long)worldFrame, (long)cb.status,
++                        (cb.GPUEndTime - cb.GPUStartTime) * 1000.0);
++            }];
+         }
+ #endif
+         const double paced = impl->PacedInterval();
+@@ -3267,6 +3295,7 @@
+                                                          : std::nullopt,
+                                 // Debug: RTGL1_METAL_CAPTURE_GENERATED=1 captures the generated frame instead
+                                 std::getenv( "RTGL1_METAL_CAPTURE_GENERATED" ) != nullptr );
++            lease.transferred = true;
+         }
+         else
+         {
+@@ -3276,14 +3305,24 @@
+               OnFrameCompleted( c, *gpuFrameTime );
+             }];
+             [cmd commit];
++            lease.submitted = cmd;
+ 
+             id< MTLCommandBuffer > pc = NewCommandBuffer( impl->queue );
++            if (!pc) throw RgException(RG_RESULT_GRAPHICS_API_ERROR, "Could not allocate present command buffer");
+             pc.label                  = @"RTGL1 present";
+ 
+             // acquire the drawable as late as possible
+             if( id< CAMetalDrawable > drawable = PresentStats::Get().Next( impl->layer ) )
+             {
+                 PresentStats::Get().Track( drawable );
++#if TARGET_OS_IOS
++                if (traceProgress) {
++                    [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
++                        fprintf(stderr, "[iphone Metal] world frame %llu display time %.3f\n",
++                                (unsigned long long)worldFrame, frame.presentedTime);
++                    }];
++                }
++#endif
+                 MTLRenderPassDescriptor* pass          = [MTLRenderPassDescriptor renderPassDescriptor];
+                 pass.colorAttachments[ 0 ].texture     = drawable.texture;
+                 pass.colorAttachments[ 0 ].loadAction  = MTLLoadActionDontCare;
+@@ -3347,6 +3386,11 @@
+                 }
+             }
+ 
++#if TARGET_OS_IOS
++            else if (traceProgress) {
++                fprintf(stderr, "[iphone Metal] world frame %llu had no drawable\n", (unsigned long long)worldFrame);
++            }
++#endif
+             MetalProfiler::EndFrame( pc );
+             dispatch_semaphore_t sem = impl->frameSemaphore;
+             [pc addCompletedHandler:^( id< MTLCommandBuffer > c ) {
+@@ -3357,6 +3401,7 @@
+               dispatch_semaphore_signal( sem );
+             }];
+             [pc commit];
++            lease.transferred = true;
+ 
+             if( captureBuffer )
+             {
+@@ -3450,8 +3495,6 @@
+     }
+     impl->previousFrameTime = pInfo->currentTime;
+ 
+-    impl->frameStarted = false;
+-    impl->frameIndex   = ( impl->frameIndex + 1 ) % MAX_FRAMES_IN_FLIGHT;
+ }
+ 
+ uint32_t RTGL1::MetalDevice::ThiefRepeatPrimitives( const uint64_t* ids, uint32_t count, uint8_t* repeated )

@@ -29,3 +29,4 @@ checkout SPIRV-Cross https://github.com/KhronosGroup/SPIRV-Cross.git 7affe74d77f
 apply_change engine engine-ios.patch
 apply_change renderer rtgl1-ios.patch
 apply_change renderer device/metal-lightmaps.patch
+apply_change renderer device/metal-frame-lifetime.patch

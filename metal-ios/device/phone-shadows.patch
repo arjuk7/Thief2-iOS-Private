@@ -1,0 +1,280 @@
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -59,8 +59,10 @@
+ #include "rt_font.h"
+ 
+ #ifdef DARK_RT
++extern "C" int RenderRTGameObjectIsCreature(uint32_t obj);
+ extern "C" int RenderRTGameObjectPose(uint32_t obj, float pose[6]);   // (rendobj.cpp)
+ #else
++static int RenderRTGameObjectIsCreature(uint32_t) { return 0; }
+ static int RenderRTGameObjectPose(uint32_t, float *) { return 0; }
+ #endif
+ extern "C" void DarkInputKey(uchar scan, int down);
+@@ -517,7 +519,8 @@
+    " if(dynShadow[i].w>=0.0&&s>0.0)s*=mix(1.0,dyn_look(i,p-dynCasterPos[i].xyz,n,dynShadow[i].w,true),dynSpot[i].w);\n"
+    " return s;\n"
+    "}\n"
+-   "vec3 dyn_light(vec3 p,vec2 uv){\n"
++   "vec3 dyn_light(vec3 p,vec2 uv,out vec3 direct,out vec3 bakedMask){\n"
++   " direct=vec3(0.0);vec3 fixedDirect=vec3(0.0),fixedVisible=vec3(0.0);\n"
+    " vec3 n=normalize(cross(dFdx(p),dFdy(p)));\n"
+    " if(dot(n,dynCamera-p)<0.0)n=-n;\n"
+    " vec3 nb=dyn_bumped(p,n,uv);\n"
+@@ -526,7 +529,7 @@
+    "  vec3 L=dynPos[i].xyz-p;float d=max(length(L),0.001);vec3 l=L/d;\n"
+    "  float c=dot(n,l);if(c<=0.0)continue;\n"
+    "  float R=dynPos[i].w,B=dynCol[i].w,f;\n"
+-   "  if(dynPar[i].x<0.5){\n"
++   "  if(dynPar[i].x<0.5 || dynPar[i].x>1.5){\n"
+    "   if(R>0.0&&d>R)continue;\n"
+    // (the game's own half-Lambert -- half its light on a surface edge-on --
+    // faded to nothing as the surface turns edge-on to it: else a wall
+@@ -547,10 +550,20 @@
+    "  if(f<0.002)continue;\n"
+    // (the point moved off its surface by a shadow map texel or so at its
+    // distance, more at a glancing angle: no shadow of a surface on itself)
++   "  if(dynPar[i].x>1.5){\n"
++   "   if(dynShadow[i].x<0.0)continue;\n"
++   "   vec3 q=p+n*(0.06+d*fract(dynShadow[i].z)*(1.0+2.0*(1.0-c)));\n"
++   "   vec3 baked=dynCol[i].rgb*f*dyn_look(i,q-dynPos[i].xyz,n,dynShadow[i].x,false);\n"
++   "   fixedDirect+=baked;float visibility=1.0;\n"
++   "   if(dynShadow[i].w>=0.0)visibility=mix(1.0,dyn_look(i,q-dynCasterPos[i].xyz,n,dynShadow[i].w,true),dynSpot[i].w);\n"
++   "   fixedVisible+=baked*visibility;continue;\n"
++   "  }\n"
++   "  direct+=dynCol[i].rgb*f;\n"
+    "  if(dynShadow[i].x>=0.0||dynShadow[i].w>=0.0)"
+         "f*=dyn_shadow(i,p+n*(0.06+d*fract(dynShadow[i].z)*(1.0+2.0*(1.0-c))),n);\n"
+    "  sum+=dynCol[i].rgb*f;\n"
+    " }\n"
++   " bakedMask=(vec3(0.18)+fixedVisible)/(vec3(0.18)+fixedDirect);\n"
+    " return sum;\n"
+    "}\n"
+    "#endif\n"
+@@ -573,14 +586,19 @@
+    " vec4 texel=texture(texture0,uv0);\n"
+    " if(transparentBlack>0.5&&all(equal(texel.rgb,vec3(0.0))))texel.a=0.0;\n"
+    " vec4 color=(linearColor/weight)*texel;\n"
++   "#ifdef DYN_LIGHTS\n"
++   " vec3 direct=vec3(0.0),bakedMask=vec3(1.0),visible=vec3(0.0);\n"
++   " bool receiver=dynEnabled>0.5&&dynCount>0&&worldPos.w>0.99;\n"
++   " if(receiver)visible=dyn_light(worldPos.xyz,uv0,direct,bakedMask);\n"
++   "#endif\n"
+    " if(useTexture1>0.5){vec4 light=texture(texture1,uv1);\n"
+    "#ifdef DYN_LIGHTS\n"
+-   "  if(dynEnabled>0.5&&dynCount>0&&worldPos.w>0.99)"
++   "  if(receiver)"
+         // (over full, brought down whole, not each colour to full: an orange
+         // light near a wall made it white)
+-        "{vec3 t=light.rgb+dyn_light(worldPos.xyz,uv0);light.rgb=t/max(1.0,max(t.r,max(t.g,t.b)));}\n"
++        "{vec3 t=light.rgb*bakedMask+visible;light.rgb=t/max(1.0,max(t.r,max(t.g,t.b)));}\n"
+    // (DARK_GL_LIGHTS_DEBUG: 1 the real-time light alone, 2 the lightmap alone)
+-   "  if(dynDebug>0.5){vec3 dl=(dynEnabled>0.5&&worldPos.w>0.99)?dyn_light(worldPos.xyz,uv0):vec3(0.0);"
++   "  if(dynDebug>0.5){vec3 dl=visible;"
+         "light.rgb=dynDebug<1.5?dl:texture(texture1,uv1).rgb;color.rgb=vec3(1.0);\n"
+    // (3: the first light with models' shadows: where they fall, red)
+    "   if(dynDebug>2.5&&dynEnabled>0.5&&worldPos.w>0.99){for(int i=0;i<dynCount;++i)if(dynShadow[i].w>=0.0){"
+@@ -589,6 +607,10 @@
+         "float s=dyn_shadow(i,worldPos.xyz+nn*(0.06+dd*fract(dynShadow[i].z)*2.0),nn);light.rgb=vec3(1.0,s,s);break;}}}\n"
+    "#endif\n"
+    "  light.rgb+=minLight*(vec3(1.0)-light.rgb);color*=light;}\n"
++   "#ifdef DYN_LIGHTS\n"
++   // Object vertex colours include the game's lighting. Attenuate only the shadowed part.
++   " else if(receiver)color.rgb*=bakedMask*(vec3(0.16)+visible)/(vec3(0.16)+direct);\n"
++   "#endif\n"
+    " if(alphaTest>0.5&&texel.a<0.5)discard;\n"
+    " if(fogEnabled>0.5)color.rgb=mix(fogColor,color.rgb,"
+       "clamp(linearFog/weight,0.0,1.0));\n"
+@@ -1475,6 +1497,20 @@
+                  i, in[i].id, in[i].kind, in[i].pos[0], in[i].pos[1], in[i].pos[2], in[i].bright,
+                  in[i].color[0], in[i].color[1], in[i].color[2], in[i].radius, in[i].inner_radius,
+                  in[i].spot_inner, in[i].spot_outer, sh[i * 4]);
++#ifdef __IPHONEOS__
++   if (g_frame <= 4 || g_frame == 8 || g_frame % 120 == 0) {
++      unsigned models = 0, creatures = 0, triangles = 0, fixed = 0;
++      for (const auto &entry : g_objs) {
++         if (entry.second.tris.empty()) continue;
++         ++models;
++         creatures += RenderRTGameObjectIsCreature(entry.first) != 0;
++         triangles += unsigned(entry.second.tris.size() / 9);
++      }
++      for (int i = 0; i < count; ++i) fixed += in[i].kind == 2;
++      fprintf(stderr, "[iphone shadows] frame=%d lights=%d fixed=%u casterLights=%d models=%u creatures=%u triangles=%u\n",
++              g_frame, count, fixed, casterSlot, models, creatures, triangles);
++   }
++#endif
+    static int s_logged = -1;
+    if ((count != s_logged && (g_frame % 120) == 1 && !shipping()) || (getenv("DARK_GL_LIGHTS_LIST") && g_frame % 50 == 0)) {
+       s_logged = count;
+@@ -1618,7 +1654,12 @@
+ bool object_cached(uint32_t obj, const float pose[6])
+ {
+    auto it = g_objs.find(obj);
+-   return it != g_objs.end() && pose_near(it->second.pose, pose);
++   if (it == g_objs.end() || !pose_near(it->second.pose, pose))
++      return false;
++   const Caster &o = it->second;
++   if (o.tris.empty())
++      return g_frame - o.frame < 8;
++   return !RenderRTGameObjectIsCreature(obj) || g_frame - o.frame < 4;
+ }
+ 
+ void view_end() {}
+@@ -2422,8 +2463,11 @@
+       ((fogColor >> 8) & 255) / 255.0f, (fogColor & 255) / 255.0f);
+    glUniform1f(g_alphaTestUniform, alphaTest ? 1.0f : 0.0f);
+    glUniform1f(g_transparentBlackUniform, transparentBlack ? 1.0f : 0.0f);
+-   if (dyn::uEnabled >= 0)
+-      glUniform1f(dyn::uEnabled, second && dyn::g_active ? 1.0f : 0.0f);
++   if (dyn::uEnabled >= 0) {
++      const bool model = g_scene && g_depthCompare && primitive == GL_TRIANGLES &&
++                         (g_blendMode == kRenderBackendBlendOpaque || alphaTest);
++      glUniform1f(dyn::uEnabled, dyn::g_active && (second || model) ? 1.0f : 0.0f);
++   }
+    glBindVertexArray(g_sceneVertexArray);
+    glBindBuffer(GL_ARRAY_BUFFER, g_sceneBuffer);
+    glBufferData(GL_ARRAY_BUFFER,
+--- a/src/unixsrc/render/rtgl1.cpp
++++ b/src/unixsrc/render/rtgl1.cpp
+@@ -5222,6 +5222,9 @@
+ // The upscaler's output, and everything done at the output's size (bloom,
+ // tone mapping, the 2D overlay), shrink with it.
+ struct RtCGSize { double width, height; };
++#ifdef __IPHONEOS__
++extern "C" double ThiefPhoneScreenScale(void *metalView);
++#endif
+ void apply_output_size()
+ {
+    if (!g_metalView || !g_sdlWindow)
+@@ -5238,13 +5241,20 @@
+    if (!layer || pw <= 0 || ph <= 0 || nh <= 0)
+       return;
+    double scale = double(nh) / double(ph);
+-   if (g_cfg.outputHeight > 0 && g_cfg.outputHeight < nh)
+-      scale = double(g_cfg.outputHeight) / double(ph);
++#ifdef __IPHONEOS__
++   // SDL_GetWindowSizeInPixels can return the already capped Metal drawable.
++   const double nativeScale = ThiefPhoneScreenScale(g_metalView);
++   if (nativeScale > 0) scale = nativeScale;
++#endif
++   if (g_cfg.outputHeight > 0)
++      scale = std::min(scale, double(g_cfg.outputHeight) / double(ph));
+    const RtCGSize want{std::floor(pw * scale), std::floor(ph * scale)};
+    const RtCGSize have = reinterpret_cast<RtCGSize (*)(void *, void *)>(msg)(layer, sel("drawableSize"));
+-   if (std::fabs(have.width - want.width) < 1.0 && std::fabs(have.height - want.height) < 1.0)
++   const double haveScale = reinterpret_cast<double (*)(void *, void *)>(msg)(layer, sel("contentsScale"));
++   if (std::fabs(haveScale - scale) > 0.00001)
++      reinterpret_cast<void (*)(void *, void *, double)>(msg)(layer, sel("setContentsScale:"), scale);
++   if (want.width == have.width && want.height == have.height)
+       return;
+-   reinterpret_cast<void (*)(void *, void *, double)>(msg)(layer, sel("setContentsScale:"), scale);
+    reinterpret_cast<void (*)(void *, void *, RtCGSize)>(msg)(layer, sel("setDrawableSize:"), want);
+ }
+ #else
+--- a/src/src/render/rendobj.cpp
++++ b/src/src/render/rendobj.cpp
+@@ -3536,11 +3536,14 @@
+    lgd3d_set_zbias(wasBias);
+    uchar *wasClut = lgd3d_set_clut(NULL);
+    lgd3d_set_clut(wasClut);
++   // Continue where the capture budget ran out. Moving objects near the camera
++   // must not prevent other props from ever entering the shadow maps.
++   static size_t nextCaster = 0;
+    RenderBackendCaptureObjects(1);
+-   for (ObjID obj : s_near)
+-   {
+-      if (budget <= 0)
+-         break;
++   for (size_t seen = 0; seen < s_near.size() && budget > 0; ++seen)
++   {
++      nextCaster %= s_near.size();
++      ObjID obj = s_near[nextCaster++];
+       if (obj == player || !ObjectExists(obj) || !ObjHasRefs(obj) || rt_first_person_object(obj))
+          continue;
+       Position *pos = ObjPosGet(obj);
+--- a/src/src/render/objlight.c
++++ b/src/src/render/objlight.c
+@@ -837,7 +837,7 @@
+ static int gl_table_index[GL_ANIM_MAX];
+ static float gl_table_max[GL_ANIM_MAX], gl_table_radius[GL_ANIM_MAX], gl_table_inner[GL_ANIM_MAX];
+ static int gl_table_owner[GL_ANIM_MAX];
+-static unsigned char gl_table_fire[GL_ANIM_MAX];
++static unsigned char gl_table_fire[GL_ANIM_MAX], gl_is_animated[GL_ANIM_MAX];
+ extern void RenderRTGameObjectKind(unsigned int obj, char *arch, int an, char *model, int mn);
+ 
+ // a flame's light, by its object's archetype or model (a torch, a candle, a
+@@ -914,8 +914,12 @@
+       gl_table_n = ObjAnimLightTable(gl_table_index, gl_table_max, gl_table_radius,
+                                      gl_table_inner, gl_table_owner, GL_ANIM_MAX);
+       gl_table_lights = num_light;
+-      for (k = 0; k < gl_table_n; ++k)
++      memset(gl_is_animated, 0, sizeof(gl_is_animated));
++      for (k = 0; k < gl_table_n; ++k) {
+          gl_table_fire[k] = (unsigned char)gl_light_is_fire(gl_table_owner[k]);
++         if ((unsigned)gl_table_index[k] < GL_ANIM_MAX)
++            gl_is_animated[gl_table_index[k]] = 1;
++      }
+    }
+    // the nearest animated lights (by how far their reach is from the
+    // camera), those already real-time kept a little longer
+@@ -985,6 +989,60 @@
+       o->flicker = 0;
+       o->size = 0.25f;
+    }
++#ifdef __IPHONEOS__
++   // Fixed lamps are already in the lightmap. In spare slots send the strongest
++   // lamps reaching this cell as shadow-only lights (kind 2).
++   if (count < want) {
++      Location here;
++      int cell;
++      MakeLocationFromVector(&here, cam);
++      cell = CellFromLoc(&here);
++      if (cell >= 0 && cell < wr_num_cells && WR_CELL(cell)->light_indices) {
++         const ushort *indices = WR_CELL(cell)->light_indices;
++         int first = mission_uses_sunlight() ? FIRST_LIGHT : 0;
++         n = 0;
++         for (k = 1; k <= indices[0] && n < GL_ANIM_MAX; ++k) {
++            int i = indices[k];
++            float peak, distance;
++            const mls_multi_light *l;
++            if (i < first || i >= num_light || i >= GL_ANIM_MAX || gl_is_animated[i]) continue;
++            l = &light_data[i];
++#ifdef RGB_LIGHTING
++            peak = fmaxf(l->bright.x, fmaxf(l->bright.y, l->bright.z)) * light_scale;
++#else
++            peak = l->bright * light_scale;
++#endif
++            distance = sqrtf(mx_dist2_vec(cam, &l->loc));
++            if (!(peak > 0.0f) || distance > (l->radius > 0.0f ? l->radius : 80.0f) + 12.0f) continue;
++            picks[n].k = i;
++            picks[n++].score = -peak / fmaxf(distance, 1.0f);
++         }
++         qsort(picks, n, sizeof(picks[0]), gl_pick_cmp);
++         for (k = 0; k < n && k < 3 && count < want; ++k) {
++            int i = picks[k].k;
++            const mls_multi_light *l = &light_data[i];
++            sRenderBackendLight *o = &out[count++];
++            memset(o, 0, sizeof(*o));
++            o->kind = 2;
++            o->id = i;
++            o->pos[0] = l->loc.x; o->pos[1] = l->loc.y; o->pos[2] = l->loc.z;
++            o->radius = l->radius;
++            o->dir[0] = l->dir.x; o->dir[1] = l->dir.y; o->dir[2] = l->dir.z;
++            o->spot_inner = l->inner; o->spot_outer = l->outer;
++#ifdef RGB_LIGHTING
++            {
++               float peak = fmaxf(l->bright.x, fmaxf(l->bright.y, l->bright.z));
++               o->bright = 8.0f * peak * light_scale;
++               o->color[0] = l->bright.x / peak; o->color[1] = l->bright.y / peak; o->color[2] = l->bright.z / peak;
++            }
++#else
++            o->bright = 8.0f * l->bright * light_scale;
++            o->color[0] = o->color[1] = o->color[2] = 1.0f;
++#endif
++         }
++      }
++   }
++#endif
+    {
+       float c[3] = { cam->x, cam->y, cam->z };
+       RenderBackendSetDynamicLights(out, count, c);

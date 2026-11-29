@@ -131,16 +131,17 @@ static void renderShadowFace(GLuint map, int slot, int face, float offset, bool 
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
     glDrawArrays(GL_TRIANGLES,0,6);
 }
-static std::array<int,2> receiver(int face, int world, int object) {
+static std::array<int,2> receiver(int face, int world, int object, bool model = false, float valid = 1.0f) {
     glBindFramebuffer(GL_FRAMEBUFFER,sceneFbo); glViewport(0,0,64,64);
     glDisable(GL_DEPTH_TEST); glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(scene);
+    glUniform1f(loc(scene,"useTexture1"),model ? 0.0f : 1.0f);
     glUniform4f(loc(scene,"dynShadow[0]"),float(world),10,2.5f/side,float(object));
     struct Vertex { float xyzw[4], world[4]; };
     Vertex vertices[6];
     for(int i=0;i<6;++i) {
         float x=corners[i][0], y=corners[i][1]; auto p=point(face,1+x,0.7f+y*0.5f,4);
-        vertices[i]={{32*(x+1),32*(1-y),0.5f,1},{p[0],p[1],p[2],1}};
+        vertices[i]={{32*(x+1),32*(1-y),0.5f,1},{p[0],p[1],p[2],valid}};
     }
     glBufferData(GL_ARRAY_BUFFER,sizeof vertices,vertices,GL_STREAM_DRAW);
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(5);
@@ -163,6 +164,24 @@ int main() {
         auto wall=receiver(face,w,o);
         renderShadowFace(worldMap,w,face,0,false); renderShadowFace(objectMap,o,face,0.75f,true);
         auto moved=receiver(face,w,o);
+        auto prop=receiver(face,w,o,true);
+        auto hud=receiver(face,w,o,true,0);
+        check(prop[0]>240 && prop[1]<65, "model receives a moving object's shadow");
+        check(hud[0]>240 && hud[1]>240, "HUD excluded from scene shadows");
+
+        // A fixed lamp already contributes to the baked map. Only its occluded
+        // portion should change when a guard moves in front of it.
+        solid(1,140);
+        glUseProgram(scene); glUniform4f(loc(scene,"dynPar[0]"),2,0,-2,-2);
+        auto fixed=receiver(face,w,o);
+        check(std::abs(fixed[0]-140)<=1 && fixed[1]<50, "fixed lamp shadows preserve unblocked baked lighting");
+        auto fixedProp=receiver(face,w,o,true);
+        check(fixedProp[0]>240 && fixedProp[1]<70, "fixed lamp casts onto model");
+        renderShadowFace(worldMap,w,face,0.75f,true);
+        auto behindWall=receiver(face,w,o);
+        check(std::abs(behindWall[1]-140)<=1, "lamp behind a wall cannot darken another room");
+        glUseProgram(scene); glUniform4f(loc(scene,"dynPar[0]"),0,0,-2,-2);
+        solid(1,0);
         std::printf("face %d  lit %d/%d  wall %d/%d  object %d/%d\n",face,lit[0],lit[1],wall[0],wall[1],moved[0],moved[1]);
         check(lit[0]>100 && lit[1]>100 && wall[0]<30 && wall[1]>100 &&
               moved[0]>100 && moved[1]<30, "visible light and displaced cast shadow");

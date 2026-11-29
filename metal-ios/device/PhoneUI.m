@@ -38,10 +38,18 @@ static NSInteger chooseShadowQuality(UIViewController *root) {
     return choice;
 }
 
+double ThiefPhoneScreenScale(void *metalView) {
+    UIView *view = (__bridge UIView *)metalView;
+    return view.window.screen.nativeScale;
+}
+
 int ThiefPhoneSetup(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *log = [docs URLByAppendingPathComponent:@"Thief2-last-launch.log"];
+    // Give each launch a fresh inode so the previous renderer's hard link
+    // keeps its log after switching modes or restarting a frozen guest.
+    [fm removeItemAtURL:log error:nil];
     freopen(log.fileSystemRepresentation,"w",stderr);
     setvbuf(stderr,NULL,_IOLBF,0);
     NSURL *gameLink = [docs URLByAppendingPathComponent:@"Thief2" isDirectory:YES];
@@ -94,6 +102,13 @@ int ThiefPhoneSetup(void) {
 #endif
                 if (chooseShadowQuality(root) < 0) continue;
             }
+            NSString *modeLog = selection == PhoneTraced ? @"Thief2-path-tracing.log" :
+                selection == PhoneEnhanced ? @"Thief2-enhanced.log" : @"Thief2-original.log";
+            NSURL *saved = [docs URLByAppendingPathComponent:modeLog];
+            [fm removeItemAtURL:saved error:nil];
+            NSError *linkError = nil;
+            if (![fm linkItemAtURL:log toURL:saved error:&linkError])
+                fprintf(stderr, "[iphone] Could not keep per-mode log: %s\n", linkError.localizedDescription.UTF8String);
             setenv("THIEF_RT", selection == PhoneTraced ? "1" : "0", 1);
             fprintf(stderr, "[iphone] Selected %s\n",
                 selection == PhoneTraced ? "Path Tracing" : selection == PhoneEnhanced ? "Enhanced Lighting" : "Original Lighting");
