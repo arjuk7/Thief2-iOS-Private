@@ -39,5 +39,5 @@ jobs:
           sha256sum "$ipa" > SHA256SUMS.txt
           tag="iphone-test-$RUN_ID"
           if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --title "Thief II Metal · iPhone test $RUN_ID" --notes "Unsigned iPhoneOS arm64 test build. Sign with SideStore, launch once, then copy your installed retail game files into the Thief2 folder in Files. Choose Classic or Path Tracing on launch. Device gameplay and performance need confirmation." "$ipa" SHA256SUMS.txt
+            gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --title "Thief II Metal · iPhone test $RUN_ID" --notes "Unsigned iPhoneOS arm64 test build. Sign with SideStore, launch once, then copy your installed retail game files into the Thief2 folder in Files. Choose Original Lighting, Enhanced Lighting, or Path Tracing on launch. For LiveContainer, import as an update to the existing Thief II app. Device gameplay and performance need confirmation." "$ipa" SHA256SUMS.txt
           fi

@@ -1,0 +1,332 @@
+diff --git a/src/unixsrc/render/opengl.cpp b/src/unixsrc/render/opengl.cpp
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -9,10 +9,7 @@
+ #include <OpenGLES/ES3/gl.h>
+ #include <OpenGLES/ES3/glext.h>
+ #include <SDL2/SDL_syswm.h>
+-// The desktop cube-array lighting path is disabled on ES 3.0.
+-#ifndef GL_TEXTURE_CUBE_MAP_ARRAY
+-#define GL_TEXTURE_CUBE_MAP_ARRAY 0x9009
+-#endif
++// iOS stores six square faces per light in an ES 3 depth texture array.
+ static GLuint phoneFramebuffer;
+ static GLenum phoneBackBuffer() { return phoneFramebuffer ? GL_COLOR_ATTACHMENT0 : GL_BACK; }
+ static void glDrawBuffer(GLenum target) { glDrawBuffers(1, &target); }
+@@ -357,7 +354,15 @@
+ #endif
+ // OpenGL 4 (macOS's 4.1): the scene's shaders with the real-time lights
+ // (their shadows in a cube map array)
+-const char kShaderPreambleLights[] = "#version 410 core\n#define DYN_LIGHTS 1\n";
++#ifdef __IPHONEOS__
++constexpr int kSceneLightCapacity = 20;
++const char kShaderPreambleLights[] =
++   "#version 300 es\nprecision highp float;\nprecision highp int;\n"
++   "#define DYN_LIGHTS 1\n#define DYN_CAP 20\n";
++#else
++constexpr int kSceneLightCapacity = 40;
++const char kShaderPreambleLights[] = "#version 410 core\n#define DYN_LIGHTS 1\n#define DYN_CAP 40\n";
++#endif
+ bool g_dynSupported = false;
+ const char *shader_preamble() { return g_dynSupported ? kShaderPreambleLights : kShaderPreamble; }
+ 
+@@ -393,13 +398,44 @@
+    "uniform int dynCount;\n"
+    "uniform float dynEnabled;\n"
+    "uniform vec3 dynCamera;\n"
+-   "uniform vec4 dynPos[40];\n"      // xyz, radius
+-   "uniform vec4 dynCol[40];\n"      // rgb, bright
+-   "uniform vec4 dynSpot[40];\n"     // spot direction
+-   "uniform vec4 dynPar[40];\n"      // kind, inner radius, spot inner, spot outer
+-   "uniform vec4 dynShadow[40];\n"   // cube layer (-1 none), far, softness
+-   "uniform samplerCubeArrayShadow dynShadowMaps;\n"
+-   "uniform samplerCubeArrayShadow dynCasterMaps;\n"
++   "uniform vec4 dynPos[DYN_CAP];\n"      // xyz, radius
++   "uniform vec4 dynCol[DYN_CAP];\n"      // rgb, bright
++   "uniform vec4 dynSpot[DYN_CAP];\n"     // spot direction
++   "uniform vec4 dynPar[DYN_CAP];\n"      // kind, inner radius, spot inner, spot outer
++   "uniform vec4 dynShadow[DYN_CAP];\n"   // cube layer (-1 none), far, softness
++#ifdef __IPHONEOS__
++   R"glsl(
++uniform highp sampler2DArrayShadow dynShadowMaps;
++uniform highp sampler2DArrayShadow dynCasterMaps;
++// Project with the same forward and up vectors as face_matrix below.
++// Select the face independently for every filter tap, including at seams.
++float samplePointShadow(highp sampler2DArrayShadow maps, vec4 point, float reference) {
++   vec3 d = point.xyz;
++   vec3 a = abs(d);
++   vec2 uv;
++   float face, major;
++   if (a.x >= a.y && a.x >= a.z) {
++      major = a.x;
++      if (d.x >= 0.0) { face = 0.0; uv = vec2(-d.z, -d.y); }
++      else            { face = 1.0; uv = vec2( d.z, -d.y); }
++   } else if (a.y >= a.z) {
++      major = a.y;
++      if (d.y >= 0.0) { face = 2.0; uv = vec2(d.x,  d.z); }
++      else            { face = 3.0; uv = vec2(d.x, -d.z); }
++   } else {
++      major = a.z;
++      if (d.z >= 0.0) { face = 4.0; uv = vec2( d.x, -d.y); }
++      else            { face = 5.0; uv = vec2(-d.x, -d.y); }
++   }
++   uv = 0.5 + 0.5 * uv / max(major, 1e-8);
++   return texture(maps, vec4(uv, point.w * 6.0 + face, reference));
++}
++)glsl"
++#else
++   "uniform samplerCubeArrayShadow dynShadowMaps;\n"
++   "uniform samplerCubeArrayShadow dynCasterMaps;\n"
++   "#define samplePointShadow texture\n"
++#endif
+    "uniform float dynDebug;\n"
+    "uniform sampler2D dynNormalMap;\n"
+    "uniform float dynUseNormal;\n"
+@@ -422,7 +458,7 @@
+    // map's texel (the fraction); a flame's looks half as wide again. The
+    // models' maps are made from where the light is before a flame's sway
+    // (dynCasterPos): a fixture by the flame went in and out of them.
+-   "uniform vec4 dynCasterPos[40];\n"
++   "uniform vec4 dynCasterPos[DYN_CAP];\n"
+    "float dyn_plane(vec3 v,vec3 n,vec3 dd,float dr,float far){\n"
+    " float den=dot(normalize(dd),n);float pv=dot(v,n);\n"
+    " float z=(den*pv>0.0)?pv/den:dr*4.0;\n"
+@@ -434,15 +470,15 @@
+    " vec3 b=cross(d,t);float r=fract(dynShadow[i].z)*(dynShadow[i].z>=1.0?1.5:1.0)*(models?1.5:1.0);\n"
+    " vec3 o0=d+(t+b)*r,o1=d+(t-b)*r,o2=d+(-t+b)*r,o3=d+(-t-b)*r;float s=0.0;\n"
+    " if(models){\n"
+-   "  s+=texture(dynCasterMaps,vec4(o0,L),dyn_plane(v,n,o0,dr,far));\n"
+-   "  s+=texture(dynCasterMaps,vec4(o1,L),dyn_plane(v,n,o1,dr,far));\n"
+-   "  s+=texture(dynCasterMaps,vec4(o2,L),dyn_plane(v,n,o2,dr,far));\n"
+-   "  s+=texture(dynCasterMaps,vec4(o3,L),dyn_plane(v,n,o3,dr,far));\n"
+-   " }else{\n"
+-   "  s+=texture(dynShadowMaps,vec4(o0,L),dyn_plane(v,n,o0,dr,far));\n"
+-   "  s+=texture(dynShadowMaps,vec4(o1,L),dyn_plane(v,n,o1,dr,far));\n"
+-   "  s+=texture(dynShadowMaps,vec4(o2,L),dyn_plane(v,n,o2,dr,far));\n"
+-   "  s+=texture(dynShadowMaps,vec4(o3,L),dyn_plane(v,n,o3,dr,far));\n"
++   "  s+=samplePointShadow(dynCasterMaps,vec4(o0,L),dyn_plane(v,n,o0,dr,far));\n"
++   "  s+=samplePointShadow(dynCasterMaps,vec4(o1,L),dyn_plane(v,n,o1,dr,far));\n"
++   "  s+=samplePointShadow(dynCasterMaps,vec4(o2,L),dyn_plane(v,n,o2,dr,far));\n"
++   "  s+=samplePointShadow(dynCasterMaps,vec4(o3,L),dyn_plane(v,n,o3,dr,far));\n"
++   " }else{\n"
++   "  s+=samplePointShadow(dynShadowMaps,vec4(o0,L),dyn_plane(v,n,o0,dr,far));\n"
++   "  s+=samplePointShadow(dynShadowMaps,vec4(o1,L),dyn_plane(v,n,o1,dr,far));\n"
++   "  s+=samplePointShadow(dynShadowMaps,vec4(o2,L),dyn_plane(v,n,o2,dr,far));\n"
++   "  s+=samplePointShadow(dynShadowMaps,vec4(o3,L),dyn_plane(v,n,o3,dr,far));\n"
+    " }\n"
+    " return s*0.25;\n"
+    "}\n"
+@@ -685,7 +721,12 @@
+ int &g_max = g_dynMaxSetting;            // the settings
+ bool &g_shadows = g_dynShadowsSetting;
+ int &g_shadowSize = g_dynShadowSizeSetting;
+-constexpr int kMaxLights = 40;   // (the shader's arrays)
++constexpr int kMaxLights = kSceneLightCapacity;
++#ifdef __IPHONEOS__
++constexpr GLenum kShadowTarget = GL_TEXTURE_2D_ARRAY;
++#else
++constexpr GLenum kShadowTarget = GL_TEXTURE_CUBE_MAP_ARRAY;
++#endif
+ 
+ GLint uNormal = -1;
+ GLint uCount = -1, uEnabled = -1, uCamera = -1, uPos = -1, uCol = -1, uSpot = -1, uPar = -1,
+@@ -737,7 +778,11 @@
+ struct Caster { std::vector<float> tris; float pose[6]; float c[3] = {0, 0, 0}; float r = 0; int frame = 0; };
+ std::unordered_map<uint32_t, Caster> g_objs;
+ GLuint g_casterTex = 0, g_casterBuffer = 0, g_casterArray = 0;
+-constexpr int kCasterSlots = 16;
++#ifdef __IPHONEOS__
++constexpr int kCasterSlots = 6;
++#else
++constexpr int kCasterSlots = 16;
++#endif
+ // The models' maps kept: drawn again only when the light, or a model in its
+ // reach (moved, captured again), changed -- they were drawn every frame, for
+ // every light with them.
+@@ -823,15 +868,15 @@
+    if (!g_shadowTex)
+       glGenTextures(1, &g_shadowTex);
+    glActiveTexture(GL_TEXTURE2);
+-   glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, g_shadowTex);
+-   glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT16, g_shadowSize, g_shadowSize,
+-                slots * 6, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
++   glBindTexture(kShadowTarget, g_shadowTex);
++   glTexImage3D(kShadowTarget, 0, GL_DEPTH_COMPONENT16, g_shadowSize, g_shadowSize,
++                slots * 6, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glActiveTexture(GL_TEXTURE0);
+    g_slots = slots;
+    g_slotSize = g_shadowSize;
+@@ -916,15 +961,15 @@
+       glBindBuffer(GL_ARRAY_BUFFER, GLuint(buffer));
+    }
+    glActiveTexture(GL_TEXTURE3);
+-   glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, g_casterTex);
+-   glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_DEPTH_COMPONENT16, g_shadowSize, g_shadowSize,
+-                kCasterSlots * 6, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+-   glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
++   glBindTexture(kShadowTarget, g_casterTex);
++   glTexImage3D(kShadowTarget, 0, GL_DEPTH_COMPONENT16, g_shadowSize, g_shadowSize,
++                kCasterSlots * 6, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
++   glTexParameteri(kShadowTarget, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glActiveTexture(GL_TEXTURE0);
+    g_casterSize = g_shadowSize;
+    for (CasterSlotState &s : g_casterSlots)
+@@ -1385,12 +1430,12 @@
+    }
+    if (g_shadowTex) {
+       glActiveTexture(GL_TEXTURE2);
+-      glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, g_shadowTex);
++      glBindTexture(kShadowTarget, g_shadowTex);
+       glActiveTexture(GL_TEXTURE0);
+    }
+    if (g_casterTex) {
+       glActiveTexture(GL_TEXTURE3);
+-      glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, g_casterTex);
++      glBindTexture(kShadowTarget, g_casterTex);
+       glActiveTexture(GL_TEXTURE0);
+    }
+ 
+@@ -1563,7 +1608,11 @@
+ bool create_scene_pipeline()
+ {
+    while (glGetError() != GL_NO_ERROR) {}
+-#ifndef DARK_OPENGL_ES
++#if defined(__IPHONEOS__) && defined(DARK_RT)
++   const char *quality = getenv("THIEF_PHONE_LIGHT_QUALITY");
++   g_dynSupported = quality && (!strcmp(quality, "low") || !strcmp(quality, "balanced") ||
++                                !strcmp(quality, "high")) && !g_rt;
++#elif !defined(DARK_OPENGL_ES)
+    {
+       // OpenGL 4 (cube map arrays): the real-time lights
+       GLint major = 0, minor = 0;
+@@ -1609,7 +1658,44 @@
+    g_useTexture1Uniform = glGetUniformLocation(g_sceneProgram, "useTexture1");
+    g_minLightUniform = glGetUniformLocation(g_sceneProgram, "minLight");
+    load_gl_settings();
+-   dyn::init(g_sceneProgram);
++#if defined(__IPHONEOS__) && defined(DARK_RT)
++   if (g_dynSupported) {
++      const bool low = !strcmp(quality, "low"), high = !strcmp(quality, "high");
++      g_dynMaxSetting = low ? 4 : high ? 12 : 8;
++      g_dynShadowSizeSetting = low ? 128 : high ? 384 : 256;
++      g_dynShadowsSetting = true;
++   }
++#endif
++   dyn::init(g_sceneProgram);
++#ifdef __IPHONEOS__
++   if (g_dynSupported) {
++      if (dyn::uCount < 0 || dyn::uMaps < 0 || dyn::uCasters < 0 ||
++          !dyn::g_shadowProgram || !dyn::g_shadowFbo) return false;
++
++      // Validate the real allocations before moving any light out of its baked lightmap.
++      dyn::ensure_slots(std::min(dyn::kMaxLights, dyn::g_max + 8));
++      dyn::ensure_casters();
++      GLint previousDraw = 0, previousRead = 0;
++      glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
++      glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
++      glBindFramebuffer(GL_FRAMEBUFFER, dyn::g_shadowFbo);
++      glDrawBuffer(GL_NONE);
++      glReadBuffer(GL_NONE);
++      glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, dyn::g_shadowTex, 0, dyn::g_slots * 6 - 1);
++      const GLenum worldStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++      glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, dyn::g_casterTex, 0, dyn::kCasterSlots * 6 - 1);
++      const GLenum casterStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(previousDraw));
++      glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(previousRead));
++      if (worldStatus != GL_FRAMEBUFFER_COMPLETE || casterStatus != GL_FRAMEBUFFER_COMPLETE ||
++          glGetError() != GL_NO_ERROR) {
++         fprintf(stderr, "[iphone] Shadow framebuffer setup failed: world=%x objects=%x\n", worldStatus, casterStatus);
++         return false;
++      }
++      fprintf(stderr, "[iphone] Enhanced raster lights: %d lamps, %d px faces, %d object-shadow slots\n",
++              dyn::g_max, dyn::g_shadowSize, dyn::kCasterSlots);
++   }
++#endif
+    glUseProgram(g_sceneProgram);
+    g_fogEnabledUniform = glGetUniformLocation(g_sceneProgram, "fogEnabled");
+    g_fogColorUniform = glGetUniformLocation(g_sceneProgram, "fogColor");
+@@ -1642,6 +1728,18 @@
+    if (g_sceneVertexArray) glDeleteVertexArrays(1, &g_sceneVertexArray);
+    if (g_sceneProgram) glDeleteProgram(g_sceneProgram);
+    g_sceneBuffer = g_sceneVertexArray = g_sceneProgram = 0;
++#ifdef __IPHONEOS__
++   // The caller deletes the GL context next. Its names cannot be reused if the game reopens video.
++   dyn::g_shadowProgram = dyn::g_shadowFbo = dyn::g_shadowTex = dyn::g_casterTex = 0;
++   dyn::g_meshArray = dyn::g_meshBuffer = dyn::g_casterArray = dyn::g_casterBuffer = 0;
++   dyn::g_meshTriangles = dyn::g_slots = dyn::g_slotSize = dyn::g_casterSize = dyn::g_count = 0;
++   dyn::g_active = dyn::g_collect = false;
++   dyn::uCount = dyn::uEnabled = dyn::uCamera = dyn::uNormal = -1;
++   dyn::g_objs.clear();
++   dyn::g_slot.clear();
++   dyn::g_fade.clear();
++   g_dynSupported = false;
++#endif
+ }
+ 
+ void viewport(int &x, int &y, int &w, int &h)
+@@ -1885,7 +1983,11 @@
+       snprintf(b, sizeof(b), "%.0f%% of full light", g_minLight * 100.0f);
+       return b;
+    case kDynLights:
+-      if (!g_dynSupported) return "Off (needs OpenGL 4)";
++#ifdef __IPHONEOS__
++      if (!g_dynSupported) return "Original Lighting";
++#else
++      if (!g_dynSupported) return "Off (needs OpenGL 4)";
++#endif
+       if (g_dynMaxSetting <= 0) return "Off (lightmaps, as the game)";
+       snprintf(b, sizeof(b), "The nearest %d", g_dynMaxSetting);
+       return b;
+@@ -1909,7 +2011,12 @@
+    case kShadow: g_PlayerShadowAlert = !g_PlayerShadowAlert; break;
+    case kMinLight: g_minLight = std::clamp(std::round((g_minLight + 0.02f * dir) * 50.0f) / 50.0f, 0.0f, 0.5f); break;
+    case kDynLights: {
+-      static const int steps[] = {0, 8, 16, 24, 32};
++#ifdef __IPHONEOS__
++      if (!g_dynSupported) return;
++      static const int steps[] = {2, 4, 6, 8, 12};
++#else
++      static const int steps[] = {0, 8, 16, 24, 32};
++#endif
+       int at = 0;
+       for (int i = 0; i < 5; ++i)
+          if (steps[i] <= g_dynMaxSetting) at = i;
+@@ -2472,7 +2579,15 @@
+    g_quit = false; g_resizePending = false;
+    g_focused = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    update_relative_mouse();
+-   if (!create_scene_pipeline()) { DarkRenderClose(); return false; }
++   if (!create_scene_pipeline()) {
++#ifdef __IPHONEOS__
++      if (g_dynSupported)
++         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Enhanced Lighting",
++            "The shadow renderer could not start. Try Low quality or Original Lighting on the next launch. Details are in Thief2-last-launch.log.", g_window);
++#endif
++      DarkRenderClose();
++      return false;
++   }
+    glGenTextures(1, &g_overlayTexture);
+    glDisable(GL_CULL_FACE);
+    const char *tracePath = getenv("DARK_RENDER_TRACE");

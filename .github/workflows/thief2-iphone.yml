@@ -11,7 +11,34 @@ concurrency:
   group: thief2-iphone-app
   cancel-in-progress: false
 jobs:
+  light-pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Render with the shipping ES shaders
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1-mesa-dev libgles2-mesa-dev
+          engine="$RUNNER_TEMP/engine"
+          git init -q "$engine"
+          git -C "$engine" fetch -q --depth=1 https://github.com/loui1989/thief-rt-mac.git 7b9cabc233d665291412123c323f18fef7faef64
+          git -C "$engine" checkout -q --detach FETCH_HEAD
+          for patch in metal-ios/engine-ios.patch metal-ios/device/engine-device.patch metal-ios/device/enhanced-lighting.patch; do
+            git -C "$engine" apply "$GITHUB_WORKSPACE/$patch"
+          done
+          tests=metal-ios/device/tests
+          python3 "$tests/extract-light-shaders.py" "$engine/src/unixsrc/render/opengl.cpp" "$RUNNER_TEMP/phone-shaders.h"
+          c++ -std=c++17 -I "$RUNNER_TEMP" "$tests/light-pixels.cpp" -lEGL -lGLESv2 -o "$RUNNER_TEMP/light-pixels"
+          "$RUNNER_TEMP/light-pixels"
   ipa:
+    needs: light-pixels
     runs-on: macos-26
     timeout-minutes: 55
     env:
@@ -29,6 +56,11 @@ jobs:
           path: .ccache
           key: thief-iphone-cc-v1-${{ github.run_id }}
           restore-keys: thief-iphone-cc-v1-
+      - name: Boot iPhone for the Apple shadow test
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; ds=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(ds,reverse=True) for d in ds[k] if "iOS" in k and d["name"].startswith("iPhone")))')
+          echo "PHONE_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
       - name: Test import readiness
         run: |
           xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I metal-ios/device metal-ios/device/test-phone-resources.m -o "$RUNNER_TEMP/test-phone-resources"
@@ -39,6 +71,15 @@ jobs:
           bash metal-ios/prepare-sources.sh "$RUNNER_TEMP/thief"
           bash metal-ios/device/prepare-framework.sh "$RUNNER_TEMP/thief" framework
           bash metal-ios/device/build-game.sh "$RUNNER_TEMP/thief" framework 2>&1 | tee "$RUNNER_TEMP/device-build.log"
+      - name: Read back enhanced lighting on iPhone Simulator
+        run: |
+          set -euo pipefail
+          tests=metal-ios/device/tests
+          python3 "$tests/extract-light-shaders.py" "$RUNNER_TEMP/thief/engine/src/unixsrc/render/opengl.cpp" "$RUNNER_TEMP/phone-shaders.h"
+          xcrun --sdk iphonesimulator clang++ -target arm64-apple-ios17.0-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -std=c++17 -x objective-c++ -fobjc-arc -Wno-deprecated-declarations -I "$RUNNER_TEMP" "$tests/light-pixels.cpp" -framework OpenGLES -framework Foundation -o "$RUNNER_TEMP/light-pixels"
+          codesign --force --sign - "$RUNNER_TEMP/light-pixels"
+          xcrun simctl bootstatus "$PHONE_UDID" -b
+          xcrun simctl spawn "$PHONE_UDID" "$RUNNER_TEMP/light-pixels"
       - uses: actions/cache/save@v4
         if: always() && hashFiles('.ccache/**') != ''
         with:
