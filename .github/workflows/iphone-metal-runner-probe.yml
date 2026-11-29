@@ -1,0 +1,36 @@
+name: Check Metal ray tracing on the iPhone test runner
+on:
+  push:
+    branches: [qa/iphone63-metal-capabilities]
+permissions:
+  contents: read
+jobs:
+  capabilities:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Check simulator and host devices
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/gpu.m" <<'PROBE'
+          #import <Foundation/Foundation.h>
+          #import <Metal/Metal.h>
+          int main(void) {
+              @autoreleasepool {
+                  id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+                  BOOL available = gpu && gpu.supportsRaytracing && gpu.argumentBuffersSupport == MTLArgumentBuffersTier2;
+                  printf("Metal renderer: %s, ray tracing: %d, tier 2 argument buffers: %d\n",
+                         gpu ? gpu.name.UTF8String : "unavailable", gpu.supportsRaytracing,
+                         gpu && gpu.argumentBuffersSupport == MTLArgumentBuffersTier2);
+                  return available ? 0 : 77;
+              }
+          }
+          PROBE
+          xcrun --sdk macosx clang -fobjc-arc -framework Metal -framework Foundation "$RUNNER_TEMP/gpu.m" -o "$RUNNER_TEMP/host-probe"
+          "$RUNNER_TEMP/host-probe" || [[ $? == 77 ]]
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; ds=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(ds,reverse=True) for d in ds[k] if "iOS" in k and d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid"
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -fobjc-arc -framework Metal -framework Foundation "$RUNNER_TEMP/gpu.m" -o "$RUNNER_TEMP/sim-probe"
+          codesign --force --sign - "$RUNNER_TEMP/sim-probe"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" "$RUNNER_TEMP/sim-probe" || [[ $? == 77 ]]
