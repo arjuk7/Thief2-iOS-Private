@@ -1,0 +1,58 @@
+name: Build Thief II for iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/thief2-iphone.yml', 'metal-ios/device/**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: thief2-iphone-app
+  cancel-in-progress: false
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46226835115
+          name: RTGL1-iphoneos
+          path: framework
+      - name: Prepare toolchain
+        run: |
+          command -v ninja || brew install ninja
+          command -v ccache || brew install ccache
+          ditto -x -k framework/RTGL1-iphoneos.zip framework/
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: thief-iphone-cc-v1-${{ github.run_id }}
+          restore-keys: thief-iphone-cc-v1-
+      - name: Build and package
+        run: |
+          set -o pipefail
+          bash metal-ios/prepare-sources.sh "$RUNNER_TEMP/thief"
+          bash metal-ios/device/build-game.sh "$RUNNER_TEMP/thief" framework 2>&1 | tee "$RUNNER_TEMP/device-build.log"
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('.ccache/**') != ''
+        with:
+          path: .ccache
+          key: thief-iphone-cc-v1-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-build-log
+          path: ${{ runner.temp }}/device-build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Thief2-Metal-iPhone
+          path: ${{ runner.temp }}/thief/Thief2-Metal-iPhone.ipa
+          if-no-files-found: error

@@ -1,0 +1,269 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ff5a176..8564d4f 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -67,6 +67,9 @@ if(DARK_SDL_PLATFORM)
+ 
+     find_library(DARK_GLES3_LIBRARY NAMES GLESv3 REQUIRED)
+     find_library(DARK_ANDROID_LOG_LIBRARY NAMES log REQUIRED)
++  elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    set(DARK_OPENGL_ES ON)
++    find_library(DARK_GLES3_LIBRARY OpenGLES REQUIRED)
+   elseif(DARK_OPENGL_ES)
+     find_path(DARK_GLES3_INCLUDE_DIR GLES3/gl3.h REQUIRED)
+     find_library(DARK_GLES3_LIBRARY NAMES GLESv2 GLESv3 REQUIRED)
+@@ -86,11 +89,13 @@ if(DARK_SDL_PLATFORM)
+         include_directories(SYSTEM "${dark_sdl2_parent}")
+       endif()
+     endforeach()
++    if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+     find_package(PkgConfig QUIET)
+     if(PkgConfig_FOUND)
+       pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET
+         libavformat libavcodec libavutil libswscale libswresample)
+     endif()
++    endif()
+     # A static FFmpeg install without pkg-config (the macOS build kit).
+     set(DARK_FFMPEG_ROOT "" CACHE PATH "Static FFmpeg install prefix")
+     if(NOT FFMPEG_FOUND AND DARK_FFMPEG_ROOT AND
+@@ -630,6 +635,15 @@ if(DARK_BUILD_ENGINE)
+         m
+       )
+       if(NOT ANDROID)
++        if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++          target_link_libraries(thief2 PRIVATE SDL2::SDL2main)
++          enable_language(OBJC)
++          add_library(dark_ios_ui STATIC "${DARK_IOS_UI}")
++          target_compile_options(dark_ios_ui PRIVATE -fobjc-arc)
++          target_link_libraries(dark_unix_providers PUBLIC dark_ios_ui)
++          target_link_libraries(thief2 PRIVATE dark_ios_ui)
++          target_link_libraries(thief2 PRIVATE "-framework UIKit" "-framework Foundation")
++        endif()
+         target_link_libraries(thief2 PRIVATE pthread)
+         set_target_properties(thief2 PROPERTIES OUTPUT_NAME thief-runner)
+         if(APPLE)
+diff --git a/src/unixsrc/entry/main.cpp b/src/unixsrc/entry/main.cpp
+index 6d4c9cf..fc019ac 100644
+--- a/src/unixsrc/entry/main.cpp
++++ b/src/unixsrc/entry/main.cpp
+@@ -16,7 +16,10 @@
+ #include <movie_backend.h>
+ #include <platform_services.h>
+ 
+-#ifdef __ANDROID__
++#if defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
++extern "C" int ThiefPhoneSetup(void);
++#endif
++#if defined(__ANDROID__) || defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+ #include <SDL2/SDL_main.h>
+ #endif
+ 
+@@ -98,7 +101,7 @@ void NormalizeEnteredPath(std::string &path)
+         path = path.substr(1, path.size() - 2);
+ }
+ 
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && !defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+ // A Finder launch has no terminal: remember the chosen folder between runs
+ // and ask with the standard folder picker instead of reading stdin.
+ std::string MacRememberedPathFile()
+@@ -184,7 +187,7 @@ bool SelectGameDirectory(const char *requested, bool interactive,
+         if (profile)
+             return true;
+ 
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && !defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+         std::string remembered;
+         if (MacReadRememberedPath(remembered) &&
+             ResolveDirectory(remembered.c_str(), directory))
+@@ -194,7 +197,7 @@ bool SelectGameDirectory(const char *requested, bool interactive,
+ #endif
+     }
+ 
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && !defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+     if (interactive && !isatty(STDIN_FILENO))
+     {
+         std::string chosen;
+@@ -282,6 +285,9 @@ int main(int argc, char *argv[])
+     }
+ #endif
+ 
++#if defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
++    if (!ThiefPhoneSetup()) return 2;
++#endif
+     bool explicitContent = false;
+     const char *requestedGamePath = nullptr;
+     std::vector<const char *> arguments;
+@@ -311,7 +317,12 @@ int main(int argc, char *argv[])
+     }
+ 
+     const int engineArgc = static_cast<int>(arguments.size());
+-    const bool interactive = engineArgc == 1 && !explicitContent;
++    const bool interactive =
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++        false;
++#else
++        engineArgc == 1 && !explicitContent;
++#endif
+     if (!PrepareDarkDataDirectory(requestedGamePath, interactive))
+     {
+ #ifdef __ANDROID__
+diff --git a/src/unixsrc/gameshel/gameshell.cpp b/src/unixsrc/gameshel/gameshell.cpp
+index f43dd20..5c3df30 100644
+--- a/src/unixsrc/gameshel/gameshell.cpp
++++ b/src/unixsrc/gameshel/gameshell.cpp
+@@ -48,7 +48,13 @@ public:
+    BOOL SetOSCursor(sGrBitmap *,const Point *) override { return FALSE; }
+    BOOL ShowOSCursor(BOOL) override { return FALSE; }
+    void SetCursorCallback(tGSCursorCallbackFunc callback) override { m_cursor=callback; }
+-   BOOL Exec(const char *command) override { return command&&std::system(command)==0; }
++   BOOL Exec(const char *command) override { 
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++      (void)command; return FALSE;
++#else
++      return command&&std::system(command)==0;
++#endif
++    }
+    BOOL SetFlags(int flags) override
+    {
+       m_flags=flags;return TRUE;
+diff --git a/src/unixsrc/platform/platform_services.cpp b/src/unixsrc/platform/platform_services.cpp
+index 3e2da87..c4152ff 100644
+--- a/src/unixsrc/platform/platform_services.cpp
++++ b/src/unixsrc/platform/platform_services.cpp
+@@ -567,7 +567,7 @@ BOOL PlatformRunProcess(const char *, const char *const *, int, const char *,
+ BOOL PlatformRelaunchSelf(const char *const *arguments, int argument_count,
+                           const char *working_directory)
+ {
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+    (void)arguments;
+    (void)argument_count;
+    (void)working_directory;
+diff --git a/src/unixsrc/render/opengl.cpp b/src/unixsrc/render/opengl.cpp
+index 701bfab..bc1a575 100644
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -5,7 +5,21 @@
+ #include <SDL2/SDL_metal.h>
+ #endif
+ #ifdef DARK_OPENGL_ES
++#if defined(__IPHONEOS__)
++#include <OpenGLES/ES3/gl.h>
++#include <OpenGLES/ES3/glext.h>
++#include <SDL2/SDL_syswm.h>
++// The desktop cube-array lighting path is disabled on ES 3.0.
++#ifndef GL_TEXTURE_CUBE_MAP_ARRAY
++#define GL_TEXTURE_CUBE_MAP_ARRAY 0x9009
++#endif
++static GLuint phoneFramebuffer;
++static GLenum phoneBackBuffer() { return phoneFramebuffer ? GL_COLOR_ATTACHMENT0 : GL_BACK; }
++static void glDrawBuffer(GLenum target) { glDrawBuffers(1, &target); }
++extern "C" void ThiefPhoneOverlay(int visible);
++#else
+ #include <GLES3/gl3.h>
++#endif
+ #elif defined(__APPLE__)
+ // macOS ships a 4.1 core profile. Every function used here is a core entry
+ // point exported directly by OpenGL.framework.
+@@ -210,6 +224,21 @@ void drawable_scale(float &sx, float &sy)
+ // The 3D view into its own framebuffer at the internal resolution (a frame
+ // begun), and out of it: scaled up onto the screen's (before the HUD and the
+ // menus over it, the present, a loading bar or a movie).
++static GLuint defaultDrawable() {
++#ifdef __IPHONEOS__
++   return phoneFramebuffer;
++#else
++   return 0;
++#endif
++}
++static GLenum defaultBackBuffer() {
++#ifdef __IPHONEOS__
++   return phoneBackBuffer();
++#else
++   return GL_BACK;
++#endif
++}
++
+ void scene_fbo_begin()
+ {
+    g_sceneFboOn = false;
+@@ -244,7 +273,7 @@ void scene_fbo_begin()
+       g_sceneH = h;
+    }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+-      glBindFramebuffer(GL_FRAMEBUFFER, 0);
++      glBindFramebuffer(GL_FRAMEBUFFER, defaultDrawable());
+       g_renderScale = 1.0f;   // (not to be had here: full, straight in)
+       s_failed = true;
+       return;
+@@ -262,12 +291,12 @@ void scene_fbo_end()
+    int dw = 0, dh = 0;
+    window_drawable_size(dw, dh);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_sceneFbo);
+-   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+-   glDrawBuffer(GL_BACK);
++   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultDrawable());
++   glDrawBuffer(defaultBackBuffer());
+    glBlitFramebuffer(0, 0, g_sceneW, g_sceneH, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT,
+                      g_sceneW == dw && g_sceneH == dh ? GL_NEAREST : GL_LINEAR);
+-   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+-   glReadBuffer(GL_BACK);
++   glBindFramebuffer(GL_FRAMEBUFFER, defaultDrawable());
++   glReadBuffer(defaultBackBuffer());
+ }
+ 
+ void window_drawable_size(int &w, int &h)
+@@ -1332,7 +1361,7 @@ void lights(const sRenderBackendLight *in, int count)
+    }
+    if (shadows) {
+       glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fbo));
+-      if (fbo == 0) { glDrawBuffer(GL_BACK); glReadBuffer(GL_BACK); }
++      if (fbo == 0) { glDrawBuffer(defaultBackBuffer()); glReadBuffer(defaultBackBuffer()); }
+       glViewport(view[0], view[1], view[2], view[3]);
+       if (depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+       if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+@@ -2419,6 +2448,11 @@ bool DarkRenderOpen(int width, int height, const char *title)
+       DarkRenderClose(); return false;
+    }
+    SDL_GL_MakeCurrent(g_window, g_context);
++#ifdef __IPHONEOS__
++   SDL_SysWMinfo wm = {};
++   SDL_VERSION(&wm.version);
++   if (SDL_GetWindowWMInfo(g_window, &wm)) phoneFramebuffer = wm.info.uikit.framebuffer;
++#endif
+    // Loading panels force a present for small progress-dial updates.  Do not
+    // serialize hundreds of those updates to WSLg's compositor refresh.  The
+    // hardware scene enables vsync when gameplay begins.
+@@ -2501,6 +2535,10 @@ bool DarkRenderSetFullscreen(bool enabled)
+    return true;
+ }
+ 
++#ifdef __IPHONEOS__
++#include "phone_touch.inl"
++#endif
++
+ bool DarkRenderPumpEvents(void)
+ {
+    if (!g_window) return false;
+@@ -2517,6 +2555,9 @@ bool DarkRenderPumpEvents(void)
+       haveMotion = false;
+       motionX = motionY = 0;
+    };
++#ifdef __IPHONEOS__
++   phoneTouchMode(g_relativeMouse && g_focused);
++#endif
+    while (SDL_PollEvent(&event)) {
+ #if defined(DARK_RT) && defined(__IPHONEOS__)
+       // SDL may mirror the same tap as a mouse click. Track the mirrored
+@@ -2542,6 +2583,9 @@ bool DarkRenderPumpEvents(void)
+          graphicsMouseHeld = false;
+          darkrt::CancelMobileTouch();
+       }
++#endif
++#ifdef __IPHONEOS__
++      if (phoneTouchEvent(event)) continue;
+ #endif
+       if (event.type == SDL_MOUSEMOTION) {
+          if (g_relativeActive) {

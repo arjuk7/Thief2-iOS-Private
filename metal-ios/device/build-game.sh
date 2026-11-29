@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+device=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "${1:?prepared build root}" && pwd)
+framework=$(cd "${2:?directory containing built RTGL1 framework}" && pwd)/RTGL1.framework
+test -f "$framework/shaders/RtRaygenPrimary.metallib"
+src="$root/engine/src"
+git -C "$root/engine" apply --reverse --check "$device/engine-device.patch" 2>/dev/null || git -C "$root/engine" apply "$device/engine-device.patch"
+cp "$device/phone_touch.inl" "$src/unixsrc/render/"
+prefix="$root/prefix"
+common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
+if command -v ccache >/dev/null; then common+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
+fetch() {
+  if [[ ! -d "$root/$1/.git" ]]; then git clone --quiet --depth=1 --branch "$3" "https://github.com/$2.git" "$root/$1"; fi
+}
+fetch SDL libsdl-org/SDL release-2.32.10
+fetch png pnggroup/libpng v1.6.54
+fetch squirrel albertodemichelis/squirrel v3.2
+fetch ogg xiph/ogg v1.3.5
+fetch vorbis xiph/vorbis v1.3.7
+cmake -S "$root/SDL" -B "$root/sdl-build" "${common[@]}" -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST=OFF
+cmake --build "$root/sdl-build" --target install --parallel 3
+cmake -S "$root/png" -B "$root/png-build" "${common[@]}" -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF -DPNG_TOOLS=OFF
+cmake --build "$root/png-build" --target install --parallel 3
+cmake -S "$src" -B "$root/game-build" "${common[@]}" "-DSDL2_DIR=$prefix/lib/cmake/SDL2" "-DPNG_LIBRARY=$prefix/lib/libpng16.a" "-DPNG_PNG_INCLUDE_DIR=$prefix/include" "-DDARK_RTGL1_INCLUDE=$root/renderer/Include" "-DDARK_SQUIRREL_SOURCE=$root/squirrel" "-DDARK_OGG_SOURCE=$root/ogg" "-DDARK_VORBIS_SOURCE=$root/vorbis" "-DDARK_IOS_UI=$device/PhoneUI.m"
+ninja -C "$root/game-build" -j3 -k8 thief2
+app="$root/package/Payload/Thief2.app"
+mkdir -p "$app/Frameworks" "$app/rt"
+cp "$root/game-build/thief-runner" "$app/Thief2"
+ditto "$framework" "$app/Frameworks/RTGL1.framework"
+cp "$root/renderer/Tools/BlueNoise_LDR_RGBA_128.ktx2" "$app/rt/"
+cp "$device/BuildInfo.plist" "$app/Info.plist"
+plutil -lint "$app/Info.plist"
+xcrun vtool -show-build "$app/Thief2" | grep -E 'platform +IOS$'
+otool -L "$app/Thief2"
+ditto -c -k --keepParent "$root/package/Payload" "$root/Thief2-Metal-iPhone.ipa"
+unzip -tq "$root/Thief2-Metal-iPhone.ipa"
+shasum -a 256 "$root/Thief2-Metal-iPhone.ipa"
