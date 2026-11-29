@@ -1,0 +1,50 @@
+name: Verify iPhone startup in Simulator
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Build Thief II for iPhone']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  startup:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select an installed iPhone
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; ds=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(ds,reverse=True) for d in ds[k] if "iOS" in k and d["name"].startswith("iPhone")))')
+          echo "PHONE_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+      - name: Build simulator variant from the game sources
+        run: |
+          command -v ninja || brew install ninja
+          bash metal-ios/prepare-sources.sh "$RUNNER_TEMP/thief"
+          bash metal-ios/device/build-game.sh "$RUNNER_TEMP/thief" simulator > "$RUNNER_TEMP/simulator-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/simulator-build.log"; exit 1; }
+      - name: Launch and check import screen
+        run: |
+          set -eu
+          xcrun simctl bootstatus "$PHONE_UDID" -b
+          xcrun simctl install "$PHONE_UDID" "$RUNNER_TEMP/thief/package/Payload/Thief2.app"
+          xcrun simctl launch "$PHONE_UDID" io.github.arjuk7.thief2metal
+          data=$(xcrun simctl get_app_container "$PHONE_UDID" io.github.arjuk7.thief2metal data)
+          for i in {1..25}; do
+            [[ ! -d "$data/Documents/Thief2" ]] || break
+            sleep 1
+          done
+          test -d "$data/Documents/Thief2"
+          sleep 3
+          xcrun simctl io "$PHONE_UDID" screenshot "$RUNNER_TEMP/iphone-startup.png"
+          swift metal-ios/verify-startup.swift "$RUNNER_TEMP/iphone-startup.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iPhone-simulator-startup
+          path: |
+            ${{ runner.temp }}/iphone-startup.png
+            ${{ runner.temp }}/simulator-build.log

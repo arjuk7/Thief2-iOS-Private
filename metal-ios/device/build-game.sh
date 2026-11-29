@@ -2,13 +2,18 @@
 set -euo pipefail
 device=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "${1:?prepared build root}" && pwd)
-framework=$(cd "${2:?directory containing built RTGL1 framework}" && pwd)/RTGL1.framework
-test -f "$framework/shaders/RtRaygenPrimary.metallib"
+sdk=iphoneos
+if [[ ${2:-} == simulator ]]; then
+  sdk=iphonesimulator
+else
+  framework=$(cd "${2:?directory containing built RTGL1 framework}" && pwd)/RTGL1.framework
+  test -f "$framework/shaders/RtRaygenPrimary.metallib"
+fi
 src="$root/engine/src"
 git -C "$root/engine" apply --reverse --check "$device/engine-device.patch" 2>/dev/null || git -C "$root/engine" apply "$device/engine-device.patch"
 cp "$device/phone_touch.inl" "$src/unixsrc/render/"
 prefix="$root/prefix"
-common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
+common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
 if command -v ccache >/dev/null; then common+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
 fetch() {
   if [[ ! -d "$root/$1/.git" ]]; then git clone --quiet --depth=1 --branch "$3" "https://github.com/$2.git" "$root/$1"; fi
@@ -28,10 +33,16 @@ ninja -C "$root/game-build" -j3 -k8 thief2
 app="$root/package/Payload/Thief2.app"
 mkdir -p "$app/Frameworks" "$app/rt"
 cp "$root/game-build/thief-runner" "$app/Thief2"
-ditto "$framework" "$app/Frameworks/RTGL1.framework"
+if [[ $sdk == iphoneos ]]; then ditto "$framework" "$app/Frameworks/RTGL1.framework"; fi
 cp "$root/renderer/Tools/BlueNoise_LDR_RGBA_128.ktx2" "$app/rt/"
 cp "$device/BuildInfo.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
+if [[ $sdk == iphonesimulator ]]; then
+  plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
+  xcrun vtool -show-build "$app/Thief2" | grep -E 'platform +IOSSIMULATOR$'
+  codesign --force --sign - "$app"
+  exit 0
+fi
 xcrun vtool -show-build "$app/Thief2" | grep -E 'platform +IOS$'
 otool -L "$app/Thief2"
 ditto -c -k --keepParent "$root/package/Payload" "$root/Thief2-Metal-iPhone.ipa"
