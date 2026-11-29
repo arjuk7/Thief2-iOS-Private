@@ -4,7 +4,7 @@ This package contains two source patches, a host shader build, an iPhone framewo
 
 ## Try the iPhone build
 
-[Download an iPhone test IPA from Releases](https://github.com/arjuk7/Thief2-iOS-Private/releases). Sign and install the IPA with SideStore. Start the app once to create the data folder. In Files, choose **On My iPhone → Thief II Metal → Thief2** and copy in the contents of your installed PC game, including the resource folders. Keep `cam.cfg` and `miss8.mis` directly inside `Thief2`. Return to the app and tap **Check Again**. Start with Classic to check the installation, then open the same save with Path Tracing. The **Graphics** control at the top opens the path-tracing settings.
+[Download an iPhone test IPA from Releases](https://github.com/arjuk7/Thief2-iOS-Private/releases). The app uses the earlier Thief II bundle ID, `local.private.darkengine.thief2`. In LiveContainer, import the IPA as an update to the existing Thief II app. For a standalone installation, sign and install with SideStore. Start the app once to create the data folder. In Files, choose **On My iPhone → Thief II Metal → Thief2** and copy in the contents of your installed PC game, including the resource folders. Keep `cam.cfg` and `miss8.mis` directly inside `Thief2`. Return to the app and tap **Check Again**. Start with Classic to check the installation, then open the same save with Path Tracing. The **Graphics** control at the top opens the path-tracing settings.
 
 In a mission, drag on the left to move and on the right to aim. Use the labeled controls for menu, crouch, jump, weapon, interaction and attack. Menus accept direct taps. An external game controller uses the engine's SDL input path. The two alternative touch layouts in the study are prototypes.
 

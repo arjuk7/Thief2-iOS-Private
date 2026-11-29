@@ -1,9 +1,6 @@
 name: Verify iPhone startup in Simulator
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/thief2-iphone-startup.yml', 'metal-ios/verify-startup.swift']
   workflow_run:
     workflows: ['Build Thief II for iPhone']
     types: [completed]
@@ -34,8 +31,8 @@ jobs:
           set -eu
           xcrun simctl bootstatus "$PHONE_UDID" -b
           xcrun simctl install "$PHONE_UDID" "$RUNNER_TEMP/thief/package/Payload/Thief2.app"
-          xcrun simctl launch "$PHONE_UDID" io.github.arjuk7.thief2metal
-          data=$(xcrun simctl get_app_container "$PHONE_UDID" io.github.arjuk7.thief2metal data)
+          xcrun simctl launch "$PHONE_UDID" local.private.darkengine.thief2
+          data=$(xcrun simctl get_app_container "$PHONE_UDID" local.private.darkengine.thief2 data)
           for i in {1..25}; do
             [[ ! -d "$data/Documents/Thief2" ]] || break
             sleep 1
