@@ -1,6 +1,14 @@
 # Thief II on iPhone and iPad
 
-This package contains two source patches, a host shader build, an iPhone framework build script and a two-thumb layout exercise. It targets the Mac release v2026.11.23.3 and the companion renderer's Thief branch. The existing private Build 58 plus touch port is the integration destination. That checkout was unavailable in this session. These changes have not produced an IPA or a device benchmark.
+This package contains two source patches, a host shader build, an iPhone framework build script and a two-thumb layout exercise. It targets the Mac release v2026.11.23.3 and the companion renderer's Thief branch. The device build uses the public Mac engine and the iPhone Metal framework. The separate, historical Build 58 integration is described below. Device gameplay and frame rates require testing with a retail installation.
+
+## Try the iPhone build
+
+[Download an iPhone test IPA from Releases](https://github.com/arjuk7/Thief2-iOS-Private/releases). Sign and install the IPA with SideStore. Start the app once to create the data folder. In Files, choose **On My iPhone → Thief II Metal → Thief2** and copy in the contents of your installed PC game, including the resource folders. Keep `cam.cfg` and `miss8.mis` directly inside `Thief2`. Return to the app and tap **Check Again**. Start with Classic to check the installation, then open the same save with Path Tracing. The **Graphics** control at the top opens the path-tracing settings.
+
+In a mission, drag on the left to move and on the right to aim. Use the labeled controls for menu, crouch, jump, weapon, interaction and attack. Menus accept direct taps. An external game controller uses the engine's SDL input path. The two alternative touch layouts in the study are prototypes.
+
+The device build script is `device/build-game.sh`. Pass the prepared source directory and the directory containing the compiled iPhone `RTGL1.framework`. It builds the game with the iPhone SDK and packages the app and framework into an IPA. The same scripts can run on any compatible Mac runner.
 
 [Read the seven-page control study](docs/Thief-II-iOS-Control-Study.pdf) · [Open the touch exercise source](touch-lab.html)
 
@@ -27,7 +35,7 @@ On a Mac with Xcode 26 or newer and its Metal compiler installed, use the same w
 bash build-renderer.sh ./work device
 ```
 
-The script builds the translator for the host, builds RTGL1 for arm64 iPhoneOS with iOS 17 as the separate framework deployment floor and checks the Mach-O platform. It prepares the Metal shaders inside RTGL1.framework beside the binary. The device step is provided for the next Apple runner and remains unverified. The classic app can retain its own existing deployment floor.
+The script builds the translator for the host, builds RTGL1 for arm64 iPhoneOS with iOS 17 as the separate framework deployment floor and checks the Mach-O platform. It prepares the Metal shaders inside RTGL1.framework beside the binary. The device framework built successfully with the Apple SDK in [run 46226835115](https://github.com/arjuk7/Thief2-iOS-Private/actions/runs/46226835115). The classic app can retain its own existing deployment floor.
 
 ## Integrate into the private game
 

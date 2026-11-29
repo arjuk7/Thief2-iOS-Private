@@ -1,0 +1,43 @@
+name: Publish iPhone test IPA
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful Build Thief II for iPhone run ID
+        required: true
+  workflow_run:
+    workflows: ['Build Thief II for iPhone']
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run || github.event.workflow_run.id }}
+    steps:
+      - name: Verify package and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          repo="$GITHUB_REPOSITORY"
+          meta=$(gh api "repos/$repo/actions/runs/$RUN_ID")
+          jq -e --arg repo "$repo" '.conclusion=="success" and .head_branch=="main" and .head_repository.full_name==$repo and .path==".github/workflows/thief2-iphone.yml"' <<<"$meta"
+          sha=$(jq -r '.head_sha' <<<"$meta")
+          gh run download "$RUN_ID" --repo "$repo" --name Thief2-Metal-iPhone
+          ipa=Thief2-Metal-iPhone.ipa
+          unzip -tq "$ipa"
+          for entry in Payload/Thief2.app/Thief2 Payload/Thief2.app/Frameworks/RTGL1.framework/RTGL1 Payload/Thief2.app/Frameworks/RTGL1.framework/shaders/RtRaygenPrimary.metallib Payload/Thief2.app/rt/BlueNoise_LDR_RGBA_128.ktx2; do
+            unzip -p "$ipa" "$entry" > verify-entry
+            test -s verify-entry
+          done
+          sha256sum "$ipa" > SHA256SUMS.txt
+          tag="iphone-test-$RUN_ID"
+          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --title "Thief II Metal · iPhone test $RUN_ID" --notes "Unsigned iPhoneOS arm64 test build. Sign with SideStore, launch once, then copy your installed retail game files into the Thief2 folder in Files. Choose Classic or Path Tracing on launch. Device gameplay and performance need confirmation." "$ipa" SHA256SUMS.txt
+          fi
