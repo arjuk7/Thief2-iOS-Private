@@ -1,6 +1,9 @@
 name: Verify iPhone startup in Simulator
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/thief2-iphone-startup.yml', 'metal-ios/verify-startup.swift']
   workflow_run:
     workflows: ['Build Thief II for iPhone']
     types: [completed]
@@ -9,7 +12,7 @@ permissions:
   contents: read
 jobs:
   startup:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
