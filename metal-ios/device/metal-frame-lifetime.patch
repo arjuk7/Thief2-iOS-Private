@@ -203,3 +203,16 @@
  }
  
  uint32_t RTGL1::MetalDevice::ThiefRepeatPrimitives( const uint64_t* ids, uint32_t count, uint8_t* repeated )
+--- a/Source/RTGL1.cpp
++++ b/Source/RTGL1.cpp
+@@ -118,6 +118,10 @@
+     catch( RTGL1::RgException& e )
+     {
+         RTGL1::debug::Error( e.what() );
++        if constexpr( std::is_same_v< WrappedResult, RgResult > )
++        {
++            return e.GetErrorCode();
++        }
+     }
+     return WrappedResult{};
+ }
