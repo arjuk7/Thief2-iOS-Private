@@ -75,7 +75,10 @@ int ThiefPhoneSetup(void) {
         if (!root) return 0;
 #if TARGET_OS_SIMULATOR
         // Automated guest-data launch still goes through the normal import check.
+        const char *testMode = getenv("THIEF_TEST_RENDERER");
         if (ready && getenv("THIEF_VERIFY_ARCHIVE_FONT")) selection = PhoneOriginal;
+        if (ready && testMode && !strcmp(testMode, "original")) selection = PhoneOriginal;
+        if (ready && testMode && !strcmp(testMode, "enhanced")) selection = PhoneEnhanced;
 #endif
         if (selection < 0) [root presentViewController:alert animated:NO completion:nil];
         while (selection < 0) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
@@ -83,7 +86,14 @@ int ThiefPhoneSetup(void) {
         if (ready) {
             setenv("DARK_GAME_PATH",game.fileSystemRepresentation,1);
             unsetenv("THIEF_PHONE_LIGHT_QUALITY");
-            if (selection == PhoneEnhanced && chooseShadowQuality(root) < 0) continue;
+            if (selection == PhoneEnhanced) {
+#if TARGET_OS_SIMULATOR
+                if (testMode && !strcmp(testMode, "enhanced"))
+                    setenv("THIEF_PHONE_LIGHT_QUALITY", "balanced", 1);
+                else
+#endif
+                if (chooseShadowQuality(root) < 0) continue;
+            }
             setenv("THIEF_RT", selection == PhoneTraced ? "1" : "0", 1);
             fprintf(stderr, "[iphone] Selected %s\n",
                 selection == PhoneTraced ? "Path Tracing" : selection == PhoneEnhanced ? "Enhanced Lighting" : "Original Lighting");

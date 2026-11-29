@@ -1,0 +1,122 @@
+diff --git a/src/unixsrc/render/opengl.cpp b/src/unixsrc/render/opengl.cpp
+index 89c30b7..7dc5179 100644
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -10,7 +10,7 @@
+ #include <OpenGLES/ES3/glext.h>
+ #include <SDL2/SDL_syswm.h>
+ // iOS stores six square faces per light in an ES 3 depth texture array.
+-static GLuint phoneFramebuffer;
++static GLuint phoneFramebuffer, phoneColorbuffer;
+ static GLenum phoneBackBuffer() { return phoneFramebuffer ? GL_COLOR_ATTACHMENT0 : GL_BACK; }
+ static void glDrawBuffer(GLenum target) { glDrawBuffers(1, &target); }
+ extern "C" void ThiefPhoneOverlay(int visible);
+@@ -236,6 +236,34 @@ static GLenum defaultBackBuffer() {
+ #endif
+ }
+ 
++#ifdef __IPHONEOS__
++static bool refresh_phone_drawable()
++{
++   SDL_SysWMinfo info{};
++   SDL_VERSION(&info.version);
++   if (!SDL_GetWindowWMInfo(g_window, &info) || !info.info.uikit.framebuffer ||
++       !info.info.uikit.colorbuffer)
++      return false;
++   if (phoneFramebuffer != info.info.uikit.framebuffer || phoneColorbuffer != info.info.uikit.colorbuffer)
++      fprintf(stderr, "[iphone GL] drawable framebuffer=%u colorbuffer=%u\n",
++              info.info.uikit.framebuffer, info.info.uikit.colorbuffer);
++   phoneFramebuffer = info.info.uikit.framebuffer;
++   phoneColorbuffer = info.info.uikit.colorbuffer;
++   return true;
++}
++#endif
++
++static void present_gl_drawable()
++{
++#ifdef __IPHONEOS__
++   if (!refresh_phone_drawable()) return;
++   glBindFramebuffer(GL_FRAMEBUFFER, phoneFramebuffer);
++   // SDL's UIKit swap calls presentRenderbuffer on the currently bound renderbuffer.
++   glBindRenderbuffer(GL_RENDERBUFFER, phoneColorbuffer);
++#endif
++   SDL_GL_SwapWindow(g_window);
++}
++
+ void scene_fbo_begin()
+ {
+    g_sceneFboOn = false;
+@@ -2271,7 +2299,7 @@ void swap_presented_frame()
+    if (headlessCapture && atoi(headlessCapture) != 0)
+       glFlush();
+    else
+-      SDL_GL_SwapWindow(g_window);
++      present_gl_drawable();
+    perf::swap_end(swapAt);
+ 
+    // A working swap interval already paces gameplay. The old unconditional
+@@ -2556,9 +2584,13 @@ bool DarkRenderOpen(int width, int height, const char *title)
+    }
+    SDL_GL_MakeCurrent(g_window, g_context);
+ #ifdef __IPHONEOS__
+-   SDL_SysWMinfo wm = {};
+-   SDL_VERSION(&wm.version);
+-   if (SDL_GetWindowWMInfo(g_window, &wm)) phoneFramebuffer = wm.info.uikit.framebuffer;
++   if (!refresh_phone_drawable()) {
++      fprintf(stderr, "[iphone GL] SDL has no drawable color buffer: %s\n", SDL_GetError());
++      DarkRenderClose();
++      return false;
++   }
++   glBindFramebuffer(GL_FRAMEBUFFER, phoneFramebuffer);
++   glBindRenderbuffer(GL_RENDERBUFFER, phoneColorbuffer);
+ #endif
+    // Loading panels force a present for small progress-dial updates.  Do not
+    // serialize hundreds of those updates to WSLg's compositor refresh.  The
+@@ -2576,6 +2608,9 @@ bool DarkRenderOpen(int width, int height, const char *title)
+    fprintf(stderr, "Linux video backend: SDL/%s\n", SDL_GetCurrentVideoDriver());
+ #endif
+    g_width = g_clientWidth = width; g_height = g_clientHeight = height;
++#ifdef __IPHONEOS__
++   SDL_GetWindowSize(g_window, &g_clientWidth, &g_clientHeight);
++#endif
+    g_quit = false; g_resizePending = false;
+    g_focused = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    update_relative_mouse();
+@@ -2921,6 +2956,10 @@ static void present_legacy_frame(const void *pixels, int width, int height,
+    if (!g_context || !pixels) return; SDL_GL_MakeCurrent(g_window, g_context);
+    if (g_scene)
+       perf::present_begin();
++#ifdef __IPHONEOS__
++   if (!refresh_phone_drawable()) return;
++   if (!g_sceneFboOn) glBindFramebuffer(GL_FRAMEBUFFER, phoneFramebuffer);
++#endif
+    scene_fbo_end();   // (the 3D view up onto the screen, under the canvas)
+    int vx, vy, vw, vh; viewport(vx, vy, vw, vh);
+    if (!g_scene) {
+@@ -3301,7 +3340,7 @@ bool DarkRenderPresentMovieFrame(const void *rgba, int width, int height,
+    };
+    draw_vertices(GL_TRIANGLES, quad, 6, false, width, height, false, 0,
+       false);
+-   SDL_GL_SwapWindow(g_window);
++   present_gl_drawable();
+    return true;
+ }
+ 
+diff --git a/src/unixsrc/render/rtgl1.cpp b/src/unixsrc/render/rtgl1.cpp
+index 4ff6ca2..2a0f66d 100644
+--- a/src/unixsrc/render/rtgl1.cpp
++++ b/src/unixsrc/render/rtgl1.cpp
+@@ -4423,8 +4423,13 @@ bool Open(SDL_Window *window)
+       .rayCullBackFacingTriangles = 0,
+       .allowTexCoordLayer1 = false,
+       .allowTexCoordLayer2 = false,
++#if TARGET_OS_IOS
++      .allowTexCoordLayer3 = true,
++      .lightmapTexCoordLayerIndex = 3,
++#else
+       .allowTexCoordLayer3 = false,
+       .lightmapTexCoordLayerIndex = 0,
++#endif
+       .rasterizedMaxVertexCount = 1 << 20,
+       .rasterizedMaxIndexCount = 1 << 21,
+       .rasterizedVertexColorGamma = true,

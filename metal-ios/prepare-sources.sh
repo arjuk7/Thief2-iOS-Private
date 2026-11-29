@@ -28,3 +28,4 @@ checkout renderer https://github.com/loui1989/RayTracedGL1.git 871a1445353123235
 checkout SPIRV-Cross https://github.com/KhronosGroup/SPIRV-Cross.git 7affe74d77f93a622bb5002789d5332d32e512ee
 apply_change engine engine-ios.patch
 apply_change renderer rtgl1-ios.patch
+apply_change renderer device/metal-lightmaps.patch

@@ -1,0 +1,122 @@
+diff --git a/Source/Generated/GenerateShaderCommon.py b/Source/Generated/GenerateShaderCommon.py
+index 72adb7a..ffcde99 100644
+--- a/Source/Generated/GenerateShaderCommon.py
++++ b/Source/Generated/GenerateShaderCommon.py
+@@ -436,7 +436,7 @@ CONST = {
+     "SKY_TYPE_RASTERIZED_GEOMETRY"          : 2,
+ 
+     # to reduce shader opearations
+-    "SUPPRESS_TEXLAYERS"                    : 1,
++    "SUPPRESS_TEXLAYERS"                    : 0,
+     
+     "BLUE_NOISE_TEXTURE_COUNT"              : 128,
+     "BLUE_NOISE_TEXTURE_SIZE"               : 128,
+diff --git a/Source/Generated/ShaderCommonC.h b/Source/Generated/ShaderCommonC.h
+index bf99a96..1bcb18d 100644
+--- a/Source/Generated/ShaderCommonC.h
++++ b/Source/Generated/ShaderCommonC.h
+@@ -118,7 +118,7 @@ namespace RTGL1
+ #define SKY_TYPE_COLOR (0)
+ #define SKY_TYPE_CUBEMAP (1)
+ #define SKY_TYPE_RASTERIZED_GEOMETRY (2)
+-#define SUPPRESS_TEXLAYERS (1)
++#define SUPPRESS_TEXLAYERS (0)
+ #define BLUE_NOISE_TEXTURE_COUNT (128)
+ #define BLUE_NOISE_TEXTURE_SIZE (128)
+ #define BLUE_NOISE_TEXTURE_SIZE_POW (7)
+diff --git a/Source/Generated/ShaderCommonGLSL.h b/Source/Generated/ShaderCommonGLSL.h
+index f28db50..85e6df2 100644
+--- a/Source/Generated/ShaderCommonGLSL.h
++++ b/Source/Generated/ShaderCommonGLSL.h
+@@ -111,7 +111,7 @@
+ #define SKY_TYPE_COLOR (0)
+ #define SKY_TYPE_CUBEMAP (1)
+ #define SKY_TYPE_RASTERIZED_GEOMETRY (2)
+-#define SUPPRESS_TEXLAYERS (1)
++#define SUPPRESS_TEXLAYERS (0)
+ #define BLUE_NOISE_TEXTURE_COUNT (128)
+ #define BLUE_NOISE_TEXTURE_SIZE (128)
+ #define BLUE_NOISE_TEXTURE_SIZE_POW (7)
+diff --git a/Source/Generated/ShaderCommonMSL.h b/Source/Generated/ShaderCommonMSL.h
+index 24febea..8cb2839 100644
+--- a/Source/Generated/ShaderCommonMSL.h
++++ b/Source/Generated/ShaderCommonMSL.h
+@@ -115,7 +115,7 @@
+ #define SKY_TYPE_COLOR (0)
+ #define SKY_TYPE_CUBEMAP (1)
+ #define SKY_TYPE_RASTERIZED_GEOMETRY (2)
+-#define SUPPRESS_TEXLAYERS (1)
++#define SUPPRESS_TEXLAYERS (0)
+ #define BLUE_NOISE_TEXTURE_COUNT (128)
+ #define BLUE_NOISE_TEXTURE_SIZE (128)
+ #define BLUE_NOISE_TEXTURE_SIZE_POW (7)
+diff --git a/Source/Metal/MetalDevice.mm b/Source/Metal/MetalDevice.mm
+index 346fce2..a8904b7 100644
+--- a/Source/Metal/MetalDevice.mm
++++ b/Source/Metal/MetalDevice.mm
+@@ -259,6 +259,10 @@ void OnFrameCompleted( id< MTLCommandBuffer > c, std::atomic< double >& gpuFrame
+         static uint32_t reported = 0;
+         if( reported++ < 8 )
+         {
++#if TARGET_OS_IOS
++            fprintf(stderr, "[iphone Metal] command %s failed: %s\n", c.label.UTF8String,
++                    c.error ? c.error.description.UTF8String : "unknown GPU error");
++#endif
+             RTGL1::debug::Error( "Metal backend: command buffer failed: {}",
+                                  c.error ? c.error.localizedDescription.UTF8String : "(no info)" );
+             // which one, how long it ran, and which of its passes did not finish (a GPU
+@@ -2433,6 +2437,19 @@ void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
+             }];
+         }
+         const bool rtPath = impl->rtShaders && hasScene;
++#if TARGET_OS_IOS
++        static bool lastTraced = false;
++        if (rtPath != lastTraced) {
++            fprintf(stderr, "[iphone Metal] traced world=%d drawable=%ux%u\n", int(rtPath), width, height);
++            if (rtPath) {
++                [cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++                    fprintf(stderr, "[iphone Metal] first world command status=%ld error=%s\n",
++                            (long)cb.status, cb.error ? cb.error.description.UTF8String : "none");
++                }];
++            }
++            lastTraced = rtPath;
++        }
++#endif
+ 
+         const auto res = rtPath ? CalculateRenderResolution( impl->resolution, width, height, impl->metalFXAvailable )
+                                 : RenderResolution{ width, height, false };
+@@ -3205,6 +3222,34 @@ void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
+         id< MTLBuffer > captureBuffer = nil;
+         uint32_t        captureWidth = 0, captureHeight = 0;
+ 
++#if TARGET_OS_IOS
++        // One asynchronous centre sample after scene startup. Exclude the HUD at the edges.
++        static unsigned tracedFrames = 0;
++        if (rtPath && ++tracedFrames == 8 && toPresent && toPresent.width >= 16 && toPresent.height >= 16 &&
++            toPresent.pixelFormat == MTLPixelFormatRGBA16Float) {
++            constexpr NSUInteger stride = 256, side = 16;
++            id<MTLBuffer> samples = [impl->device newBufferWithLength:stride * side options:MTLResourceStorageModeShared];
++            if (samples) {
++                id<MTLBlitCommandEncoder> probe = [cmd blitCommandEncoder];
++                [probe copyFromTexture:toPresent sourceSlice:0 sourceLevel:0
++                          sourceOrigin:MTLOriginMake(toPresent.width / 2 - 8, toPresent.height / 2 - 8, 0)
++                            sourceSize:MTLSizeMake(side, side, 1) toBuffer:samples destinationOffset:0
++                 destinationBytesPerRow:stride destinationBytesPerImage:stride * side];
++                [probe endEncoding];
++                [cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++                    if (cb.status != MTLCommandBufferStatusCompleted) return;
++                    unsigned lit = 0;
++                    for (NSUInteger y = 0; y < side; ++y) {
++                        const auto *row = reinterpret_cast<const __fp16 *>(
++                            static_cast<const uint8_t *>(samples.contents) + y * stride);
++                        for (NSUInteger x = 0; x < side; ++x)
++                            if (row[4*x] > 0.002f || row[4*x+1] > 0.002f || row[4*x+2] > 0.002f) ++lit;
++                    }
++                    fprintf(stderr, "[iphone Metal] world centre above black: %u/256 samples\n", lit);
++                }];
++            }
++        }
++#endif
+         const double paced = impl->PacedInterval();
+ 
+         if( asyncPresentReal )

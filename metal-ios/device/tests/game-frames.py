@@ -1,0 +1,50 @@
+"""Exercise the actual menu and mission presentation in both ES modes on a fresh simulator."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+udid, demo = sys.argv[1:]
+bundle = "local.private.darkengine.thief2"
+sim = ["xcrun", "simctl"]
+data = Path(subprocess.check_output(sim + ["get_app_container", udid, bundle, "data"], text=True).strip())
+temp = Path(os.environ["RUNNER_TEMP"])
+docs = data / "Documents"
+game = data / "Library" / "LiveContainer" / "Documents" / "Thief2"
+shutil.copytree(demo, game)
+(docs / "Thief2").symlink_to(game, target_is_directory=True)
+# Retail profile detection requires a MISS8 marker; the actual mission opened is miss11.
+os.link(game / "miss11.mis", game / "miss8.mis")
+(game / "darkinst.cfg").write_text("resname_base .\nload_path .\nscript_module_path .\nlanguage english\n")
+base_cfg = (game / "cam.cfg").read_bytes()
+log = docs / "Thief2-last-launch.log"
+for mode in ("original", "enhanced"):
+    for stage in ("menu", "mission"):
+        opts = "\nskip_intro\n"
+        env = dict(os.environ, SIMCTL_CHILD_THIEF_TEST_RENDERER=mode)
+        capture = data / "tmp" / f"{mode}-world.ppm"
+        if stage == "mission":
+            opts += "mission_loop_test 11\nmission_loop_test_file miss11.mis\n"
+            env.update(SIMCTL_CHILD_DARK_RENDER_CAPTURE=str(capture), SIMCTL_CHILD_DARK_RENDER_CAPTURE_FRAME="5")
+        (game / "cam.cfg").write_bytes(base_cfg + opts.encode())
+        log.unlink(missing_ok=True)
+        subprocess.run(sim + ["launch", "--terminate-running-process", udid, bundle], env=env, check=True)
+        deadline = time.monotonic() + 160
+        while time.monotonic() < deadline:
+            time.sleep(4)
+            content = log.read_text(errors="replace") if log.is_file() else ""
+            if "[iphone GL] drawable framebuffer=" not in content:
+                continue
+            if stage == "mission" and ("OpenGL: picture taken" not in content or not capture.exists()):
+                continue
+            screen = temp / f"{mode}-{stage}.png"
+            subprocess.run(sim + ["io", udid, "screenshot", str(screen)], check=True)
+            if subprocess.run([str(temp / "visible-frame"), str(screen), stage]).returncode == 0:
+                print(f"PASS: {mode} {stage}", flush=True)
+                break
+        else:
+            print(content[:4200], content[-7000:], flush=True)
+            raise SystemExit(f"No visible {mode} {stage} frame")
+        subprocess.run(sim + ["terminate", udid, bundle], check=True)

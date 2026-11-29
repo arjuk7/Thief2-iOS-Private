@@ -39,8 +39,7 @@ jobs:
           swift metal-ios/verify-startup.swift "$RUNNER_TEMP/iphone-startup.png"
       - name: Fetch reference interface from the public demo
         id: reference
-        continue-on-error: true
-        run: python3 metal-ios/device/tests/demo-interface.py "$RUNNER_TEMP/demo-interface.crf"
+        run: python3 metal-ios/device/tests/demo-interface.py "$RUNNER_TEMP/demo-interface.crf" "$RUNNER_TEMP/demo-game"
       - name: Read localized font bytes with the game inside a guest data folder
         run: |
           tests=metal-ios/device/tests
@@ -48,6 +47,11 @@ jobs:
           args=("$PHONE_UDID")
           if [[ "${{ steps.reference.outcome }}" == success ]]; then args+=("$archive"); fi
           python3 "$tests/guest-font.py" "${args[@]}"
+      - name: Verify the displayed menu and rendered mission in both raster modes
+        run: |
+          tests=metal-ios/device/tests
+          swiftc "$tests/visible-frame.swift" -o "$RUNNER_TEMP/visible-frame"
+          python3 "$tests/game-frames.py" "$PHONE_UDID" "$RUNNER_TEMP/demo-game"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
