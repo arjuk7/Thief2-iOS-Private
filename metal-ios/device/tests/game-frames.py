@@ -30,13 +30,14 @@ for mode in ("original", "enhanced"):
         launch_args = ["skip_intro"]
         if stage == "mission":
             # The demo has one playable level. Use the engine's documented
-            # direct mission entry point and wait for five world frames.
+            # direct mission entry point, then verify the game's own frame and the display.
             launch_args.append("quickstart=miss11.mis")
-            env.update(SIMCTL_CHILD_DARK_RENDER_CAPTURE=str(capture), SIMCTL_CHILD_DARK_RENDER_CAPTURE_FRAME="5")
+            env.update(SIMCTL_CHILD_DARK_RENDER_CAPTURE=str(capture), SIMCTL_CHILD_DARK_RENDER_CAPTURE_FRAME="2" if mode == "enhanced" else "5")
         (game / "cam.cfg").write_bytes(base_cfg + opts.encode())
         log.unlink(missing_ok=True)
         subprocess.run(sim + ["launch", "--terminate-running-process", udid, bundle, *launch_args], env=env, check=True)
-        deadline = time.monotonic() + 160
+        # Software ES can take tens of seconds per shadowed world frame.
+        deadline = time.monotonic() + (360 if (mode, stage) == ("enhanced", "mission") else 160)
         while time.monotonic() < deadline:
             time.sleep(4)
             content = log.read_text(errors="replace") if log.is_file() else ""
@@ -48,8 +49,13 @@ for mode in ("original", "enhanced"):
                     raise SystemExit(f"{mode} {stage}: " + "\n".join(errors[:8]))
             if "[iphone GL] drawable framebuffer=" not in content:
                 continue
-            if stage == "mission" and ("OpenGL: picture taken" not in content or not capture.exists()):
-                continue
+            if stage == "mission":
+                if "OpenGL: picture taken" not in content or not capture.exists():
+                    continue
+                if mode == "enhanced" and not ("shadows drawn this frame" in content):
+                    continue
+                print(next(line for line in content.splitlines() if "OpenGL: picture taken" in line), flush=True)
+                subprocess.run([str(temp / "visible-frame"), str(capture), stage], check=True)
             screen = temp / f"{mode}-{stage}.png"
             subprocess.run(sim + ["io", udid, "screenshot", str(screen)], check=True)
             if subprocess.run([str(temp / "visible-frame"), str(screen), stage]).returncode == 0:
