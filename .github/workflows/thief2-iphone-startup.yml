@@ -1,15 +1,11 @@
 name: Verify iPhone startup in Simulator
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Build Thief II for iPhone']
-    types: [completed]
-    branches: [main]
+  workflow_call:
 permissions:
   contents: read
 jobs:
   startup:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -41,6 +37,9 @@ jobs:
           sleep 3
           xcrun simctl io "$PHONE_UDID" screenshot "$RUNNER_TEMP/iphone-startup.png"
           swift metal-ios/verify-startup.swift "$RUNNER_TEMP/iphone-startup.png"
+      - name: Read localized font bytes with the game inside a guest data folder
+        run: |
+          python3 metal-ios/device/tests/guest-font.py "$PHONE_UDID"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -48,3 +47,4 @@ jobs:
           path: |
             ${{ runner.temp }}/iphone-startup.png
             ${{ runner.temp }}/simulator-build.log
+            ${{ runner.temp }}/guest-font-*.log

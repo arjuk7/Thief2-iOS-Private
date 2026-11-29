@@ -1,0 +1,275 @@
+diff --git a/src/libsrc/namedres/storeman.cpp b/src/libsrc/namedres/storeman.cpp
+index 27bdf13..c121750 100755
+--- a/src/libsrc/namedres/storeman.cpp
++++ b/src/libsrc/namedres/storeman.cpp
+@@ -57,7 +57,7 @@ private:
+ 
+ ///////////////////////////////////////
+ 
+-class cFactoryHashByExt : public cStrHashSet<cFactoryEntry*>
++class cFactoryHashByExt : public cStrIHashSet<cFactoryEntry*>
+ {
+ public:
+ 	tHashSetKey GetKey(tHashSetNode node) const override
+diff --git a/src/libsrc/namedres/storezip.cpp b/src/libsrc/namedres/storezip.cpp
+index 28bff2f..0606159 100755
+--- a/src/libsrc/namedres/storezip.cpp
++++ b/src/libsrc/namedres/storezip.cpp
+@@ -662,6 +662,40 @@ void cZipSubstorage::AddStream(const char* pName, sDirFileRecord* pDirRecord)
+ // CLASS: cZipStorage
+ //
+ 
++// A ZIP comment follows the end record. Locate it within the ZIP32 comment
++// limit and validate the directory bounds before using its offsets.
++static bool ReadZipDirectory(IStoreStream *stream, sDirEndRecord &end)
++{
++    const long size = stream->GetSize();
++    const long recordSize = sizeof(end);
++    if (size < recordSize)
++        return false;
++    const long limit = 65535 + recordSize;
++    const long length = size < limit ? size : limit;
++    char *tail = static_cast<char *>(Malloc(length));
++    if (!tail)
++        return false;
++    bool found = false;
++    if (stream->SetPos(size - length) && stream->Read(length, tail) == length)
++        for (long i = length - recordSize; i >= 0; --i)
++        {
++            if (tail[i] != 'P')
++                continue;
++            memcpy(&end, tail + i, recordSize);
++            if (end.Signature == 0x06054b50 && end.CommentLen == length - i - recordSize &&
++                end.DiskNumber == 0 && end.DirStartDisk == 0 &&
++                end.NumEntries == end.NumEntriesOnDisk &&
++                (uint64_t)end.DirOffset + end.DirSize == (uint64_t)(size - length + i) &&
++                (uint64_t)end.NumEntries * sizeof(sDirFileRecord) <= end.DirSize)
++            {
++                found = stream->SetPos(end.DirOffset);
++                break;
++            }
++        }
++    Free(tail);
++    return found;
++}
++
+ cZipStorage::cZipStorage(IStore* pParent, IStoreStream* pZipStream, const char* pName)
+ 	: cZipSubstorage{ pParent, pName },
+ 	m_pZipStream{ pZipStream }
+@@ -677,33 +711,40 @@ cZipStorage::cZipStorage(IStore* pParent, IStoreStream* pZipStream, const char*
+ 	m_pZipStream->AddRef();
+ 	m_pZipStorage = this;
+ 
+-	auto ZipSize = m_pZipStream->GetSize();
+-	auto EndRecStart = ZipSize - 22;
+-	if (ZipSize == 22)
+-		CriticalMsg("Zip file too small!");
+-
+-	if (!m_pZipStream->SetPos(EndRecStart))
+-		CriticalMsg("Couldn't go to the start of zipfile end record");
+-
+ 	sDirEndRecord EndRecord{};
+-
+-	m_pZipStream->Read(sizeof(sDirEndRecord), reinterpret_cast<char*>(&EndRecord));
+-	m_pZipStream->SetPos(EndRecord.DirOffset);
++	if (!ReadZipDirectory(m_pZipStream, EndRecord))
++	{
++		fprintf(stderr, "[archive] %s: missing or unsupported ZIP directory (%ld bytes)\n", pName, m_pZipStream->GetSize());
++		return;
++	}
++	if (!_stricmp(pName, "intrface"))
++		fprintf(stderr, "[archive] %s: %u interface entries\n", pName, (unsigned)EndRecord.NumEntries);
++	const long directoryEnd = (long)EndRecord.DirOffset + EndRecord.DirSize;
+ 
+ 	for (auto nRecordsLeft = EndRecord.NumEntries; nRecordsLeft; --nRecordsLeft)
+ 	{
+ 		sDirFileRecord dirRecord{};
+-		m_pZipStream->Read(sizeof(sDirFileRecord), reinterpret_cast<char*>(&dirRecord));
+-
+-		if (dirRecord.Signature != 0x02014b50) // Central directory file header signature
+-			CriticalMsg("Zip directory record with bad signature!");
+-
++		if (m_pZipStream->Read(sizeof(dirRecord), reinterpret_cast<char*>(&dirRecord)) != sizeof(dirRecord) ||
++			dirRecord.Signature != 0x02014b50 || !dirRecord.FilenameLen ||
++			directoryEnd - m_pZipStream->GetPos() < dirRecord.FilenameLen + dirRecord.CommentLen + dirRecord.ExtraLen)
++		{
++			fprintf(stderr, "[archive] %s: invalid directory entry\n", pName);
++			return;
++		}
++		const long next = m_pZipStream->GetPos() + dirRecord.FilenameLen + dirRecord.CommentLen + dirRecord.ExtraLen;
++		if (dirRecord.FilenameLen >= MAX_STORENAME)
++		{
++			if (!m_pZipStream->SetPos(next)) return;
++			continue;
++		}
+ 		auto* pFilename = static_cast<char*>(Malloc(dirRecord.FilenameLen + 1));
+-		m_pZipStream->Read(dirRecord.FilenameLen, pFilename);
++		if (m_pZipStream->Read(dirRecord.FilenameLen, pFilename) != dirRecord.FilenameLen || !m_pZipStream->SetPos(next))
++		{
++			Free(pFilename);
++			return;
++		}
+ 		pFilename[dirRecord.FilenameLen] = '\0';
+ 
+-		m_pZipStream->SetPos(dirRecord.CommentLen + dirRecord.ExtraLen + m_pZipStream->GetPos());
+-
+ 		// FM archives commonly retain their install-relative top directory:
+ 		// snd.zip contains snd/special/foo.ogg, for example.  The archive is
+ 		// already mounted as the "snd" substorage, so keeping that component
+@@ -721,7 +762,7 @@ cZipStorage::cZipStorage(IStore* pParent, IStoreStream* pZipStream, const char*
+ 			continue;
+ 		}
+ 
+-		if (dirRecord.ExternalAttributes & 0x10)
++		if ((dirRecord.ExternalAttributes & 0x10) || pFilename[dirRecord.FilenameLen - 1] == '/' || pFilename[dirRecord.FilenameLen - 1] == '\\')
+ 		{
+ 			auto* pSubstore = MakeSubstorage(pEntryName);
+ 			pSubstore->Release();
+diff --git a/src/src/framewrk/resapp.c b/src/src/framewrk/resapp.c
+index 2a80f5f..f668507 100644
+--- a/src/src/framewrk/resapp.c
++++ b/src/src/framewrk/resapp.c
+@@ -152,17 +152,19 @@ static STDMETHODIMP InitFunc(IUnknown* goof)
+ 
+    //
+    // Set up the variant path for language 
+-   if (config_get_raw("language",path,sizeof(path)))
+    {
+-      char extra[80] = ""; 
+-      ISearchPath* vpath = NULL; 
+-      char buf[64]; 
+-
+-      config_get_raw("variant_path",extra,sizeof(extra));
+-      sprintf(buf,"%s;%s;.",path,extra); 
+-      vpath = IResMan_NewSearchPath(pResMan,buf);
+-      IResMan_SetDefaultVariants(pResMan,vpath); 
+-      SafeRelease(vpath); 
++      char language[64] = "";
++      char extra[256] = "";
++      char variants[352];
++      config_get_raw("language", language, sizeof(language) - 1);
++      config_get_raw("variant_path", extra, sizeof(extra) - 1);
++      // Detached PC configs can lose their install.cfg language setting.
++      // Prefer the configured language and loose overrides before fallback.
++      snprintf(variants, sizeof(variants), "%s;%s;.;english", language, extra);
++      ISearchPath *vpath = IResMan_NewSearchPath(pResMan, variants);
++      IResMan_SetDefaultVariants(pResMan, vpath);
++      SafeRelease(vpath);
++      fprintf(stderr, "[iphone resources] variants=%s\n", variants);
+    }
+ 
+    ConfigureContextPath(pResMan, dataPath);
+diff --git a/src/src/ui/uigame.cpp b/src/src/ui/uigame.cpp
+index 3a00008..b02b3d8 100644
+--- a/src/src/ui/uigame.cpp
++++ b/src/src/ui/uigame.cpp
+@@ -4,6 +4,9 @@
+ */
+ 
+ // $Header: r:/t2repos/thief2/src/ui/uigame.cpp,v 1.16 1999/05/27 12:56:05 mahk Exp $
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include <uigame.h>
+ #include <appagg.h>
+ 
+@@ -64,33 +67,44 @@ void GameInitGUI(void)
+    AutoAppIPtr(ResMan); 
+    char buf[256] = "default\\font";
+    cfg_get_lang("gui_font",buf,sizeof(buf)); 
+-   strip_trailing(buf);
+    buf[sizeof(buf) - 1] = '\0';
++   strip_trailing(buf);
+    gGUIFont = pResMan->Bind(buf,RESTYPE_FONT,NULL);
+ #ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
+-   // Minimal/older phone configs may omit gui_font, leaving default\font.
+-   if (!gGUIFont)
++   const char *chosen = buf;
++   const char *fallbacks[] = {"intrface\\smalfont", "intrface\\textfont", "intrface\\fontaa12", "intrface\\fontaa16"};
++   for (const char *fallback : fallbacks)
+    {
+-      fprintf(stderr, "[iphone font] Cannot bind '%s'; trying retail fonts\n", buf);
+-      gGUIFont = pResMan->Bind("intrface\\smalfont",RESTYPE_FONT,NULL);
+-      if (!gGUIFont)
+-         gGUIFont = pResMan->Bind("intrface\\textfont",RESTYPE_FONT,NULL);
++      if (gGUIFont) break;
++      chosen = fallback;
++      gGUIFont = pResMan->Bind(chosen,RESTYPE_FONT,NULL);
+    }
+    if (!gGUIFont)
+    {
+       char search[4096] = "";
+-      config_get_raw("resname_base", search, sizeof(search));
+-      search[sizeof(search) - 1] = '\0';
+-      fprintf(stderr, "[iphone font] resname_base=%s; fallbacks=.\\res;.\n", search);
++      config_get_raw("resname_base", search, sizeof(search) - 1);
++      fprintf(stderr, "[iphone font] no match for '%s' or retail fonts; resname_base=%s\n", buf, search);
+       PlatformShowError("Thief II - Interface resources",
+-         "The game cannot open its interface font. Check that the complete "
+-         "res folder, including intrface.crf, was copied into Thief2. "
+-         "The archive may be missing, incomplete, or unreadable. "
+-         "Details are in Thief2-last-launch.log in the app's Documents folder.");
++         "The engine could not read the interface font. Open this game's active "
++         "data folder in LiveContainer and share Documents/Thief2-last-launch.log "
++         "to identify the archive and search paths it used.");
+       fflush(stderr);
+       exit(2);
+    }
+-   fprintf(stderr, "[iphone font] GUI font bound successfully\n");
++   fprintf(stderr, "[iphone font] bound %s\n", chosen);
++#if TARGET_OS_SIMULATOR
++   if (getenv("THIEF_VERIFY_ARCHIVE_FONT"))
++   {
++      const char marker[] = "synthetic interface resource test";
++      const void *bytes = gGUIFont->Lock();
++      const bool ok = bytes && gGUIFont->GetSize() == sizeof(marker) - 1 &&
++                      memcmp(bytes, marker, sizeof(marker) - 1) == 0;
++      if (bytes) gGUIFont->Unlock();
++      fprintf(stderr, "[iphone resource test] %s\n", ok ? "PASS" : "FAIL");
++      fflush(stderr);
++      _Exit(ok ? 0 : 1);
++   }
++#endif
+ #else
+    AssertMsg(gGUIFont,"Cannot find GUI font");
+ #endif
+diff --git a/src/unixsrc/entry/main.cpp b/src/unixsrc/entry/main.cpp
+index e0c9273..e2357cc 100644
+--- a/src/unixsrc/entry/main.cpp
++++ b/src/unixsrc/entry/main.cpp
+@@ -18,6 +18,7 @@
+ 
+ #if defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+ extern "C" int ThiefPhoneSetup(void);
++extern "C" int PlatformChangeDirectory(const char *path);
+ #endif
+ #if defined(__ANDROID__) || defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+ #include <SDL2/SDL_main.h>
+@@ -257,14 +258,26 @@ bool PrepareDarkDataDirectory(const char *requested, bool interactive)
+     const char *profile = nullptr;
+     if (!SelectGameDirectory(requested, interactive, directory, profile))
+         return false;
+-    if (chdir(directory.c_str()) != 0)
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++    const int changed = PlatformChangeDirectory(directory.c_str());
++#else
++    const int changed = chdir(directory.c_str());
++#endif
++    if (changed != 0)
+     {
+         std::fprintf(stderr, "Dark Engine: cannot enter '%s': %s\n",
+                      directory.c_str(), std::strerror(errno));
+         return false;
+     }
+     setenv("DARK_GAME_PROFILE", profile, 1);
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++    // The process is now inside the selected guest's game folder. Legacy
++    // content paths have 260-byte buffers; the container prefix alone can exceed that.
++    setenv("DARK_GAME_PATH", ".", 1);
++    std::fprintf(stderr, "[iphone data] entered %s; engine root=.\n", directory.c_str());
++#else
+     setenv("DARK_GAME_PATH", directory.c_str(), 1);
++#endif
+     return true;
+ }
+ }

@@ -72,7 +72,11 @@ int ThiefPhoneSetup(void) {
             [alert addAction:[UIAlertAction actionWithTitle:@"Play · Path Tracing" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){selection=PhoneTraced;}]];
         UIViewController *root = setupWindow.rootViewController;
         if (!root) return 0;
-        [root presentViewController:alert animated:NO completion:nil];
+#if TARGET_OS_SIMULATOR
+        // Automated guest-data launch still goes through the normal import check.
+        if (ready && getenv("THIEF_VERIFY_ARCHIVE_FONT")) selection = PhoneOriginal;
+#endif
+        if (selection < 0) [root presentViewController:alert animated:NO completion:nil];
         while (selection < 0) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
         while (alert.presentingViewController) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
         if (ready) {

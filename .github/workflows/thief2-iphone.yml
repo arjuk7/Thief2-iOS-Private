@@ -11,6 +11,8 @@ concurrency:
   group: thief2-iphone-app
   cancel-in-progress: false
 jobs:
+  guest-resources:
+    uses: ./.github/workflows/thief2-iphone-startup.yml
   light-pixels:
     runs-on: ubuntu-latest
     timeout-minutes: 10

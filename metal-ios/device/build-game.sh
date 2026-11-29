@@ -12,6 +12,7 @@ fi
 src="$root/engine/src"
 git -C "$root/engine" apply --reverse --check "$device/engine-device.patch" 2>/dev/null || git -C "$root/engine" apply "$device/engine-device.patch"
 git -C "$root/engine" apply --reverse --check "$device/resource-startup.patch" 2>/dev/null || git -C "$root/engine" apply "$device/resource-startup.patch"
+git -C "$root/engine" apply --reverse --check "$device/guest-resources.patch" 2>/dev/null || git -C "$root/engine" apply "$device/guest-resources.patch"
 git -C "$root/engine" apply --reverse --check "$device/enhanced-lighting.patch" 2>/dev/null || git -C "$root/engine" apply "$device/enhanced-lighting.patch"
 cp "$device/phone_touch.inl" "$src/unixsrc/render/"
 prefix="$root/prefix"
