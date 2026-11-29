@@ -18,6 +18,7 @@ fetch png pnggroup/libpng v1.6.54
 fetch squirrel albertodemichelis/squirrel v3.2
 fetch ogg xiph/ogg v1.3.5
 fetch vorbis xiph/vorbis v1.3.7
+git -C "$root/squirrel" apply --reverse --check "$device/squirrel-ios.patch" 2>/dev/null || git -C "$root/squirrel" apply "$device/squirrel-ios.patch"
 cmake -S "$root/SDL" -B "$root/sdl-build" "${common[@]}" -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST=OFF
 cmake --build "$root/sdl-build" --target install --parallel 3
 cmake -S "$root/png" -B "$root/png-build" "${common[@]}" -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF -DPNG_TOOLS=OFF

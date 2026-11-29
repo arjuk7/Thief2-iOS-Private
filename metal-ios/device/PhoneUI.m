@@ -12,6 +12,9 @@ static UIWindow *gameWindow(void) {
 int ThiefPhoneSetup(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *log = [docs URLByAppendingPathComponent:@"Thief2-last-launch.log"];
+    freopen(log.fileSystemRepresentation,"w",stderr);
+    setvbuf(stderr,NULL,_IOLBF,0);
     NSURL *game = [docs URLByAppendingPathComponent:@"Thief2" isDirectory:YES];
     [fm createDirectoryAtURL:game withIntermediateDirectories:YES attributes:nil error:nil];
     UIWindow *setupWindow;
