@@ -1,56 +1,154 @@
-// SDL delivers normalized contacts. Ownership stays with the first finger in each region.
-struct PhoneContact { SDL_FingerID id; int action; float x, y; };
-static std::vector<PhoneContact> phoneContacts;
+#include "PhoneControls.h"
+#include <cmath>
+
+struct PhoneContact {
+   SDL_FingerID id;
+   int role;
+   float x, y, lastX, lastY;
+   Uint32 start;
+   bool moved = false;
+   bool handled = false;
+   bool bow = false;
+   bool nativeHud = false;
+};
+static std::vector<PhoneContact> contacts;
 static bool phonePlaying;
-static bool walkHeld[4];
-static void phoneWalk(float x, float y) {
-   const bool next[] = {y < -.045f, y > .045f, x < -.035f, x > .035f};
-   const SDL_Scancode keys[] = {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D};
-   for (int i=0;i<4;i++) if(next[i]!=walkHeld[i]) {
-      walkHeld[i]=next[i]; DarkInputKey(key_scan(keys[i]),next[i]);
-   }
+static int leanSide;
+static int wheelRing = -1;
+static int lastTapRole = -1;
+static float lastTapX, lastTapY;
+static Uint32 lastTapTime;
+static bool phoneInventoryRole(int role) { return role == kPhoneWeapon || role == kPhoneItem; }
+static float distance(float x, float y) { return std::hypot(x,y); }
+static void wheelBegin(PhoneContact &c) {
+   wheelRing = c.role == kPhoneWeapon ? 0 : 1;
+   PhoneMove(0,0,0);
+   PhoneWheel(wheelRing,0,0,0);
+   lastTapRole = -1;
+   c.handled = true;
 }
-static void phoneAction(int action, bool down) {
-   if (action==0) { if (!down) phoneWalk(0,0); return; }
-   if (action==1) return;
-   if (action==6 || action==7) {
-      const int logical = action==7 ? 0 : 1;
-      const uchar bit=1<<logical;
-      if (down) g_buttons|=bit; else g_buttons&=~bit;
-      DarkInputMouse(g_width/2,g_height/2,1<<(1+2*logical+!down),g_buttons,0);
+static void releaseLean() {
+   if (leanSide) PhoneLean(leanSide,0);
+   leanSide = 0;
+}
+static void phoneEnd(PhoneContact &c,bool cancel,Uint32 now) {
+   switch (c.role) {
+      case kPhoneMove: PhoneMove(0,0,0); break;
+      case kPhoneAttack: if (!c.handled) PhoneAttack(cancel ? 2 : 1); break;
+      case kPhoneJump: PhoneJump(0); break;
+      case kPhoneInteract: PhoneUse(cancel ? 2 : 1,0); break;
+      case kPhonePause: DarkInputKey(key_scan(SDL_SCANCODE_ESCAPE),false); break;
+      default: break;
+   }
+   if (phoneInventoryRole(c.role) && c.handled && wheelRing >= 0) {
+      PhoneWheel(wheelRing,cancel ? 3 : 2,0,0);
+      wheelRing = -1;
+      return;
+   }
+   if (cancel || c.moved || c.handled || now-c.start > 330) return;
+   if (c.role == kPhoneItem) { PhoneUse(0,1); PhoneUse(1,1); }
+   if (c.role != kPhoneLeanLeft && c.role != kPhoneLeanRight && c.role != kPhoneWeapon) return;
+   if (lastTapRole == c.role && now-lastTapTime <= 320 &&
+       distance(c.x-lastTapX,c.y-lastTapY) <= 32) {
+      if (c.role == kPhoneWeapon) PhoneStow();
+      else {
+         int side = c.role == kPhoneLeanLeft ? -1 : 1;
+         bool switchOn = side != leanSide;
+         releaseLean();
+         if (switchOn) { leanSide = side; PhoneLean(side,1); }
+      }
+      lastTapRole = -1;
    } else {
-      const SDL_Scancode keys[]={SDL_SCANCODE_ESCAPE, SDL_SCANCODE_X, SDL_SCANCODE_SPACE, SDL_SCANCODE_2};
-      DarkInputKey(key_scan(keys[action-2]),down);
+      lastTapRole = c.role; lastTapTime = now; lastTapX = c.x; lastTapY = c.y;
    }
 }
 static void phoneTouchMode(bool playing) {
-   if (phonePlaying!=playing) {
-      for (auto c:phoneContacts) phoneAction(c.action,false);
-      phoneContacts.clear(); phonePlaying=playing;
+   if (!playing && phonePlaying) {
+      for (auto &c : contacts) phoneEnd(c,true,SDL_GetTicks());
+      contacts.clear(); releaseLean(); lastTapRole = -1;
    }
+   phonePlaying = playing;
    ThiefPhoneOverlay(playing);
+   if (!playing) return;
+   bool drawing = false;
+   for (auto &c : contacts) {
+      if (phoneInventoryRole(c.role) && !c.handled && !c.moved && wheelRing < 0 &&
+          SDL_GetTicks()-c.start >= 300) wheelBegin(c);
+      if (c.role == kPhoneAttack && c.bow && !c.handled) drawing = true;
+   }
+   PhoneDisplay(PhoneGetWeapon(),PhoneGetPrompt(),drawing,leanSide,wheelRing);
+}
+static int nativeSlot(float nx,float ny) {
+   int x,y,w,h; viewport(x,y,w,h);
+   if (!w || !h) return -1;
+   return PhoneInventoryHit((nx*g_clientWidth-x)/w,(ny*g_clientHeight-y)/h,g_width,g_height);
+}
+static void phoneDrag(PhoneContact &c,float x,float y,Uint32 now) {
+   float dx=x-c.x, dy=y-c.y;
+   float stepX=x-c.lastX, stepY=y-c.lastY;
+   c.lastX=x; c.lastY=y;
+   float length=distance(dx,dy);
+   if (length >= 9) c.moved = true;
+   if (phoneInventoryRole(c.role) && !c.handled && c.moved) {
+      if (c.nativeHud && now-c.start < 250) c.role = c.role == kPhoneWeapon ? kPhoneMove : kPhoneLook;
+      else wheelBegin(c);
+   }
+   if (wheelRing >= 0) {
+      if (phoneInventoryRole(c.role) && c.handled && length >= 12)
+         PhoneWheel(wheelRing,1,dx/length,-dy/length);
+      return;
+   }
+   if (c.role == kPhoneMove) {
+      // A long, deliberate extension enters run. Near the origin retain a
+      // broad quiet range in every direction, including diagonal strafing.
+      float magnitude = length < 6 ? 0 : std::min(1.f,(length-6)/94.f);
+      if (length > 0) PhoneMove(dx/length*magnitude,-dy/length*magnitude,length<70);
+   } else if (c.role == kPhoneStance && !c.handled) {
+      if (fabs(dy)>=18 && fabs(dy)>fabs(dx)*1.35 && now-c.start<=420) {
+         PhoneStance(dy>0); c.handled=true;
+      } else if (c.moved && (fabs(dx)>fabs(dy)*1.35 || now-c.start>420)) c.role=kPhoneLook;
+   } else if (c.role == kPhoneAttack && c.bow && !c.handled && PhoneHit(x,y)==kPhoneCancelBow) {
+      PhoneAttack(2); c.handled=true;
+   }
+   if (c.role==kPhoneLook || (c.role==kPhoneAttack && !c.handled))
+      DarkInputMouseRelative(int(std::lround(stepX*2)),int(std::lround(stepY*2)),g_buttons);
 }
 static bool phoneTouchEvent(const SDL_Event &event) {
-   if (event.type==SDL_APP_WILLENTERBACKGROUND || (event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)) {
+   if (event.type==SDL_APP_WILLENTERBACKGROUND ||
+       (event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)) {
       phoneTouchMode(false); return false;
    }
-   if (!phonePlaying) return false;
+   if (!phonePlaying) return false; // SDL absolute pointer handles menus, books and maps.
    if (event.type==SDL_MOUSEMOTION) return event.motion.which==SDL_TOUCH_MOUSEID;
    if (event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) return event.button.which==SDL_TOUCH_MOUSEID;
    if (event.type!=SDL_FINGERDOWN && event.type!=SDL_FINGERUP && event.type!=SDL_FINGERMOTION) return false;
-   auto &t=event.tfinger;
-   auto it=std::find_if(phoneContacts.begin(),phoneContacts.end(),[&](auto &c){return c.id==t.fingerId;});
-   if (event.type==SDL_FINGERDOWN && it==phoneContacts.end()) {
-      int action=t.x<.48f ? 0 : 1;
-      if(t.y<.18f) { if(t.x<.19f) action=2; else if(t.x<.37f) action=3; else if(t.x>.80f) action=4; }
-      if(t.y>.79f) { if(t.x<.19f) action=5; else if(t.x>.81f) action=7; else if(t.x>.62f) action=6; }
-      if (std::none_of(phoneContacts.begin(),phoneContacts.end(),[&](auto &c){return c.action==action;})) {
-         phoneContacts.push_back({t.fingerId,action,t.x,t.y}); phoneAction(action,true);
+   const auto &t=event.tfinger;
+   float w,h; PhoneSize(&w,&h);
+   float x=t.x*w,y=t.y*h;
+   auto it=std::find_if(contacts.begin(),contacts.end(),[&](const PhoneContact &c){return c.id==t.fingerId;});
+   if (event.type==SDL_FINGERDOWN) {
+      if (it!=contacts.end() || wheelRing>=0) return true;
+      int role=PhoneHit(x,y);
+      bool native=false;
+      if (role<0) { role=nativeSlot(t.x,t.y); native=role>=0; }
+      if (role<0) role=t.x<.48f ? kPhoneMove : kPhoneLook;
+      if (std::any_of(contacts.begin(),contacts.end(),[&](const PhoneContact &c){
+         return c.role==role || (phoneInventoryRole(role) && phoneInventoryRole(c.role)) ||
+                (phoneInventoryRole(role) && (c.role==kPhoneAttack || c.role==kPhoneInteract)) ||
+                (phoneInventoryRole(c.role) && (role==kPhoneAttack || role==kPhoneInteract));
+      })) return true;
+      contacts.push_back({t.fingerId,role,x,y,x,y,t.timestamp});
+      auto &c=contacts.back(); c.nativeHud=native;
+      if (role==kPhoneAttack) { c.bow=PhoneGetWeapon()==kPhoneBow; PhoneAttack(0);
+         if (c.bow) PhoneDisplay(kPhoneBow,PhoneGetPrompt(),1,leanSide,wheelRing);
+      } else if (role==kPhoneInteract) PhoneUse(0,0);
+      else if (role==kPhoneJump) PhoneJump(1);
+      else if (role==kPhonePause) DarkInputKey(key_scan(SDL_SCANCODE_ESCAPE),true);
+   } else if (it!=contacts.end()) {
+      if (x!=it->lastX || y!=it->lastY) phoneDrag(*it,x,y,t.timestamp);
+      if (event.type==SDL_FINGERUP) {
+         phoneEnd(*it,false,t.timestamp); contacts.erase(it);
       }
-   } else if(it!=phoneContacts.end()) {
-      if(event.type==SDL_FINGERUP) { phoneAction(it->action,false); phoneContacts.erase(it); }
-      else if(it->action==0) phoneWalk(t.x-it->x,t.y-it->y);
-      else if(it->action==1) DarkInputMouseRelative(int(t.dx*1000),int(t.dy*650),g_buttons);
    }
    return true;
 }

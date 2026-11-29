@@ -15,7 +15,15 @@ git -C "$root/engine" apply --reverse --check "$device/resource-startup.patch" 2
 git -C "$root/engine" apply --reverse --check "$device/guest-resources.patch" 2>/dev/null || git -C "$root/engine" apply "$device/guest-resources.patch"
 git -C "$root/engine" apply --reverse --check "$device/enhanced-lighting.patch" 2>/dev/null || git -C "$root/engine" apply "$device/enhanced-lighting.patch"
 git -C "$root/engine" apply --reverse --check "$device/presentation.patch" 2>/dev/null || git -C "$root/engine" apply "$device/presentation.patch"
-cp "$device/phone_touch.inl" "$src/unixsrc/render/"
+cp "$device/phone_touch.inl" "$device/PhoneControls.h" "$src/unixsrc/render/"
+for entry in "src/dark/drkinvui.cpp phone_inventory.inl" "src/framewrk/gen_bind.cpp phone_motion.inl"; do
+  read -r unit bridge <<< "$entry"
+  folder=$(dirname "$src/$unit")
+  cp "$device/$bridge" "$device/PhoneControls.h" "$folder/"
+  if ! grep -Fq "$bridge" "$src/$unit"; then
+    printf '\n#include "%s"\n' "$bridge" >> "$src/$unit"
+  fi
+done
 prefix="$root/prefix"
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
 if command -v ccache >/dev/null; then common+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
@@ -36,6 +44,7 @@ cmake -S "$src" -B "$root/game-build" "${common[@]}" "-DSDL2_DIR=$prefix/lib/cma
 ninja -C "$root/game-build" -j3 -k8 thief2
 app="$root/package/Payload/Thief2.app"
 mkdir -p "$app/Frameworks" "$app/rt"
+cp -R "$device/glyphs" "$app/"
 cp "$root/game-build/thief-runner" "$app/Thief2"
 if [[ $sdk == iphoneos ]]; then ditto "$framework" "$app/Frameworks/RTGL1.framework"; fi
 cp "$root/renderer/Tools/BlueNoise_LDR_RGBA_128.ktx2" "$app/rt/"

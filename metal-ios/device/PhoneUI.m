@@ -61,7 +61,7 @@ int ThiefPhoneSetup(void) {
         fprintf(stderr, "[iphone data] root=%s; %s\n", game.fileSystemRepresentation,
             issue ? issue.UTF8String : "configuration and interface resources found");
         NSString *message = ready
-            ? @"Enhanced Lighting adds realtime lights and shadows without path tracing.\n\nIn a mission, drag left to walk and right to look. Use the labeled action buttons."
+            ? @"Enhanced Lighting adds realtime lights and shadows without path tracing.\n\nIn a mission, drag left to walk and right to look. Hold Attack and drag to aim. Hold equipment for its wheel. Swipe the bottom-right arrows down to crouch or up to stand. Double-tap a top corner to lean."
             : [NSString stringWithFormat:@"%@\n\nCopy the complete installed PC game into Thief2, including its res folder. cam.cfg, dark.cfg and miss8.mis belong directly inside Thief2. In LiveContainer, use this app's existing data folder. Then tap Check Again.", issue];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Thief II Metal" message:message preferredStyle:UIAlertControllerStyleAlert];
         __block int selection = -1;
@@ -102,23 +102,4 @@ int ThiefPhoneSetup(void) {
         }
     }
 }
-void ThiefPhoneOverlay(int visible) {
-    static UIView *hud;
-    UIWindow *w=gameWindow();
-    if (!w || !visible) { hud.hidden=YES; return; }
-    if (hud.superview!=w) {
-        [hud removeFromSuperview]; hud=[[UIView alloc] initWithFrame:w.bounds];
-        hud.userInteractionEnabled=NO; hud.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        [w addSubview:hud];
-        NSArray *titles=@[@"Menu",@"Crouch",@"Jump",@"Weapon",@"Use",@"Attack"];
-        for (NSString *title in titles) {
-            UILabel *l=[UILabel new]; l.text=title; l.textAlignment=NSTextAlignmentCenter;
-            l.font=[UIFont boldSystemFontOfSize:14]; l.textColor=UIColor.whiteColor;
-            l.backgroundColor=[UIColor colorWithWhite:0 alpha:0.42]; [hud addSubview:l];
-        }
-    }
-    hud.hidden=NO;
-    CGFloat width=hud.bounds.size.width, height=hud.bounds.size.height;
-    CGFloat xs[]={.10,.28,.90,.10,.72,.90}; CGFloat ys[]={.09,.09,.09,.89,.89,.89};
-    for (NSUInteger i=0;i<hud.subviews.count;i++) hud.subviews[i].frame=CGRectMake(width*xs[i]-37,height*ys[i]-15,74,30);
-}
+#include "phone_overlay.inl"
