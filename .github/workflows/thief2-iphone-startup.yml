@@ -17,11 +17,24 @@ jobs:
           udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; ds=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(ds,reverse=True) for d in ds[k] if "iOS" in k and d["name"].startswith("iPhone")))')
           echo "PHONE_UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
+      - name: Cache the simulator app by build inputs
+        uses: actions/cache/restore@v4
+        id: simulator-cache
+        with:
+          path: ${{ runner.temp }}/thief/package/Payload/Thief2.app
+          key: thief-sim-63-${{ runner.arch }}-${{ hashFiles('metal-ios/*.patch', 'metal-ios/prepare-sources.sh', 'metal-ios/device/*.patch', 'metal-ios/device/build-game.sh', 'metal-ios/device/Phone*', 'metal-ios/device/phone_touch.inl', 'metal-ios/device/BuildInfo.plist') }}
       - name: Build simulator variant from the game sources
+        if: steps.simulator-cache.outputs.cache-hit != 'true'
         run: |
           command -v ninja || brew install ninja
           bash metal-ios/prepare-sources.sh "$RUNNER_TEMP/thief"
           bash metal-ios/device/build-game.sh "$RUNNER_TEMP/thief" simulator > "$RUNNER_TEMP/simulator-build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/simulator-build.log"; exit 1; }
+      - name: Save the compiled simulator app
+        if: steps.simulator-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/thief/package/Payload/Thief2.app
+          key: ${{ steps.simulator-cache.outputs.cache-primary-key }}
       - name: Launch and check import screen
         run: |
           set -eu
@@ -60,3 +73,4 @@ jobs:
             ${{ runner.temp }}/iphone-startup.png
             ${{ runner.temp }}/simulator-build.log
             ${{ runner.temp }}/guest-font-*.log
+            ${{ runner.temp }}/frames-*.log

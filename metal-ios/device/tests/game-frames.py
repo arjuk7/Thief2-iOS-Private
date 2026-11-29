@@ -25,12 +25,15 @@ for mode in ("original", "enhanced"):
         opts = "\nskip_intro\n"
         env = dict(os.environ, SIMCTL_CHILD_THIEF_TEST_RENDERER=mode)
         capture = data / "tmp" / f"{mode}-world.ppm"
+        launch_args = ["skip_intro"]
         if stage == "mission":
-            opts += "mission_loop_test 11\nmission_loop_test_file miss11.mis\n"
+            # The demo has one playable level. Use the engine's documented
+            # direct mission entry point and wait for five world frames.
+            launch_args.append("quickstart=miss11.mis")
             env.update(SIMCTL_CHILD_DARK_RENDER_CAPTURE=str(capture), SIMCTL_CHILD_DARK_RENDER_CAPTURE_FRAME="5")
         (game / "cam.cfg").write_bytes(base_cfg + opts.encode())
         log.unlink(missing_ok=True)
-        subprocess.run(sim + ["launch", "--terminate-running-process", udid, bundle], env=env, check=True)
+        subprocess.run(sim + ["launch", "--terminate-running-process", udid, bundle, *launch_args], env=env, check=True)
         deadline = time.monotonic() + 160
         while time.monotonic() < deadline:
             time.sleep(4)
@@ -45,6 +48,11 @@ for mode in ("original", "enhanced"):
                 print(f"PASS: {mode} {stage}", flush=True)
                 break
         else:
+            screen = temp / f"{mode}-{stage}-failure.png"
+            subprocess.run(sim + ["io", udid, "screenshot", str(screen)])
+            if screen.exists():
+                subprocess.run([str(temp / "visible-frame"), str(screen), "menu"])
+            (temp / f"frames-{mode}-{stage}.log").write_text(content)
             print(content[:4200], content[-7000:], flush=True)
             raise SystemExit(f"No visible {mode} {stage} frame")
         subprocess.run(sim + ["terminate", udid, bundle], check=True)
