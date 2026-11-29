@@ -1,6 +1,36 @@
 --- a/Source/Metal/MetalDevice.mm
 +++ b/Source/Metal/MetalDevice.mm
-@@ -1576,6 +1576,29 @@
+@@ -68,6 +68,9 @@
+ // the same as in VulkanDevice_Init.cpp
+ namespace RTGL1
+ {
++#if TARGET_OS_IOS
++extern std::atomic<bool> g_phoneSkipOptionalPost;
++#endif
+ extern std::atomic< bool > g_thiefSunShadowPass;   // MetalPathTracer.mm (0033)
+ }
+ 
+@@ -256,7 +259,18 @@
+     }
+     if( c.status == MTLCommandBufferStatusError )
+     {
+-        static uint32_t reported = 0;
++#if TARGET_OS_IOS
++        NSArray *failed = c.error.userInfo[MTLCommandBufferEncoderInfoErrorKey];
++        for (id<MTLCommandBufferEncoderInfo> encoder in failed) {
++            if (encoder.errorState == MTLCommandEncoderErrorStateFaulted &&
++                [encoder.label hasPrefix:@"Thief optional post: "] &&
++                !RTGL1::g_phoneSkipOptionalPost.exchange(true)) {
++                fprintf(stderr, "[iphone Metal] %s faulted; retrying path tracing without optional post effects\n",
++                        encoder.label.UTF8String);
++            }
++        }
++#endif
++        static std::atomic<uint32_t> reported{0};
+         if( reported++ < 8 )
+         {
+ #if TARGET_OS_IOS
+@@ -1576,6 +1590,29 @@
  
  }
  
@@ -30,7 +60,7 @@
  struct RTGL1::MetalDevice::Impl
  {
      id< MTLDevice >       device{ nil };
-@@ -1829,6 +1852,11 @@
+@@ -1829,6 +1866,11 @@
        // generated): released with the block instead
        @autoreleasepool {
          id< MTLCommandBuffer > pc = NewCommandBuffer( q );
@@ -42,7 +72,17 @@
          pc.label                  = @"RTGL1 present";
  
          auto l_blit = [ & ]( id< CAMetalDrawable > drawable, id< MTLTexture > src, NSString* label ) {
-@@ -2249,11 +2277,22 @@
+@@ -2021,6 +2063,9 @@
+                            "Metal backend requires pMetalSurfaceCreateInfo with a CAMetalLayer" );
+     }
+ 
++#if TARGET_OS_IOS
++    g_phoneSkipOptionalPost.store(false);
++#endif
+     impl->cpu.enabled = []() {
+         const char* e = std::getenv( "RTGL1_METAL_PROFILE" );
+         return e && e[ 0 ] == '1';
+@@ -2249,11 +2294,22 @@
      }
  
      const auto tWait = Impl::CpuProfile::Clock::now();
@@ -65,7 +105,7 @@
      // follow the window size, so the application doesn't need to resize the drawable
      CGSize size  = impl->layer.bounds.size;
      CGFloat scale = impl->layer.contentsScale;
-@@ -2264,7 +2303,6 @@
+@@ -2264,7 +2320,6 @@
          impl->layer.drawableSize = drawableSize;
      }
  
@@ -73,7 +113,7 @@
      impl->layer.displaySyncEnabled = !!pInfo->vsync;
  #endif
      impl->vsyncHalfRate            = pInfo->vsync == RG_VSYNC_HALF_RATE;
-@@ -2331,6 +2369,7 @@
+@@ -2331,6 +2386,7 @@
  
      impl->cpu.startFrameEnd = Impl::CpuProfile::Clock::now();
      impl->cpu.startFrame += Impl::CpuProfile::Ms( tStart, impl->cpu.startFrameEnd );
@@ -81,7 +121,7 @@
  }
  
  void RTGL1::MetalDevice::DrawFrame( const RgDrawFrameInfo* pInfo )
-@@ -2346,6 +2385,7 @@
+@@ -2346,6 +2402,7 @@
          throw RgException( RG_RESULT_FRAME_WASNT_STARTED );
      }
  
@@ -89,7 +129,7 @@
      const auto tDraw = Impl::CpuProfile::Clock::now();
      impl->cpu.betweenFrames += Impl::CpuProfile::Ms( impl->cpu.startFrameEnd, tDraw );
      // print the profile every 2 seconds, whatever the frame rate
-@@ -2373,6 +2413,7 @@
+@@ -2373,6 +2430,7 @@
      @autoreleasepool
      {
          id< MTLCommandBuffer > cmd = NewCommandBuffer( impl->queue );
@@ -97,7 +137,7 @@
          cmd.label                  = @"RTGL1 frame";
  
          const CGSize   drawableSize = impl->layer.drawableSize;
-@@ -3223,31 +3264,18 @@
+@@ -3223,31 +3281,18 @@
          uint32_t        captureWidth = 0, captureHeight = 0;
  
  #if TARGET_OS_IOS
@@ -141,7 +181,7 @@
          }
  #endif
          const double paced = impl->PacedInterval();
-@@ -3267,6 +3295,7 @@
+@@ -3267,6 +3312,7 @@
                                                           : std::nullopt,
                                  // Debug: RTGL1_METAL_CAPTURE_GENERATED=1 captures the generated frame instead
                                  std::getenv( "RTGL1_METAL_CAPTURE_GENERATED" ) != nullptr );
@@ -149,7 +189,7 @@
          }
          else
          {
-@@ -3276,14 +3305,24 @@
+@@ -3276,14 +3322,24 @@
                OnFrameCompleted( c, *gpuFrameTime );
              }];
              [cmd commit];
@@ -174,7 +214,7 @@
                  MTLRenderPassDescriptor* pass          = [MTLRenderPassDescriptor renderPassDescriptor];
                  pass.colorAttachments[ 0 ].texture     = drawable.texture;
                  pass.colorAttachments[ 0 ].loadAction  = MTLLoadActionDontCare;
-@@ -3347,6 +3386,11 @@
+@@ -3347,6 +3403,11 @@
                  }
              }
  
@@ -186,7 +226,7 @@
              MetalProfiler::EndFrame( pc );
              dispatch_semaphore_t sem = impl->frameSemaphore;
              [pc addCompletedHandler:^( id< MTLCommandBuffer > c ) {
-@@ -3357,6 +3401,7 @@
+@@ -3357,6 +3418,7 @@
                dispatch_semaphore_signal( sem );
              }];
              [pc commit];
@@ -194,7 +234,7 @@
  
              if( captureBuffer )
              {
-@@ -3450,8 +3495,6 @@
+@@ -3450,8 +3512,6 @@
      }
      impl->previousFrameTime = pInfo->currentTime;
  
@@ -216,3 +256,230 @@
      }
      return WrappedResult{};
  }
+--- a/Source/Metal/MetalPathTracer.mm
++++ b/Source/Metal/MetalPathTracer.mm
+@@ -24,6 +24,7 @@
+ #include "EffectSimple_Instances.h"
+ 
+ #import <MetalFX/MetalFX.h>
++#import <TargetConditionals.h>
+ 
+ #include "MetalCas.h"
+ #include "MetalComputePipelines.h"
+@@ -240,6 +241,11 @@
+ {
+ // Thief RT (0033): run ThiefSunShadow before the direct light (see TracePrimary)
+ std::atomic< bool > g_thiefSunShadowPass{ false };
++#if TARGET_OS_IOS
++// Set by the GPU completion callback. A fault in an optional pass should
++// still allow the next traced frame, HUD and tone mapping to reach the display.
++std::atomic<bool> g_phoneSkipOptionalPost{false};
++#endif
+ }
+ 
+ void RTGL1::MetalPathTracer::BeginPass( id< MTLCommandBuffer > cmd, __strong id< MTLComputeCommandEncoder >& enc, NSString* name )
+@@ -1049,11 +1055,28 @@
+         EndPass( enc );
+     }
+ 
++#if TARGET_OS_IOS
++    const bool optionalPost = !g_phoneSkipOptionalPost.load();
++#else
++    const bool optionalPost = true;
++#endif
++    auto beginOptionalPost = [&](NSString *name) {
++#if TARGET_OS_IOS
++        name = [@"Thief optional post: " stringByAppendingString:name];
++        if (!profiling) {
++            [enc endEncoding];
++            enc = MetalProfiler::Compute(cmd);
++            enc.label = name;
++        }
++#endif
++        BeginPass(cmd, enc, name);
++    };
++
+     // Sharpening::Apply.
+     // On Vulkan, FSR2 does CAS itself (RenderResolutionHelper::IsCASInsideFSR2),
+     // MetalFX doesn't sharpen: so CAS is a dedicated pass also with MetalFX.
+-    if( p.sharpenTechnique == RG_RENDER_SHARPEN_TECHNIQUE_NAIVE ||
+-        p.sharpenTechnique == RG_RENDER_SHARPEN_TECHNIQUE_AMD_CAS )
++    if( optionalPost && (p.sharpenTechnique == RG_RENDER_SHARPEN_TECHNIQUE_NAIVE ||
++                        p.sharpenTechnique == RG_RENDER_SHARPEN_TECHNIQUE_AMD_CAS) )
+     {
+         struct
+         {
+@@ -1062,7 +1085,7 @@
+         } casPush;
+         MakeCasPush( casPush.con0, casPush.con1, 1.0f, uint32_t( ping.width ), uint32_t( ping.height ) );
+ 
+-        BeginPass( cmd, enc, @"Sharpening" );
++        beginOptionalPost(@"Sharpening");
+         shaders.DispatchThreadgroups( enc,
+                                       "CmCas",
+                                       { { 0, accumIsPing ? 1u : 0u },
+@@ -1086,8 +1109,10 @@
+     };
+ 
+     // EffectBase::Dispatch: accum -> the other one of ping / pong
++    bool beforeHud = true;
+     auto applyEffect = [ & ]< typename T >( T& effect, NSString* label ) {
+-        BeginPass( cmd, enc, label );
++        if (beforeHud) beginOptionalPost(label);
++        else BeginPass(cmd, enc, label);
+         shaders.DispatchThreadgroups( enc,
+                                       T::GetShaderName().c_str(),
+                                       { { 0, accumIsPing ? 1u : 0u } },
+@@ -1100,69 +1125,34 @@
+         accumIsPing = !accumIsPing;
+     };
+     auto applyIf = [ & ]< typename T, typename Arg >( T& effect, const Arg& setupArg, NSString* label ) {
+-        if( effect.Setup( args, setupArg ) )
++        if( (!beforeHud || optionalPost) && effect.Setup( args, setupArg ) )
+         {
+             applyEffect( effect, label );
+         }
+     };
+ 
+-    // Bloom::Apply
+-    if( bloom.bloomIntensity > 0.0f )
+-    {
+-        BeginPass( cmd, enc, @"Bloom" );
+-
+-        auto sizeOf = [ & ]( FramebufferImageIndex fb ) {
+-            id< MTLTexture > t = framebuffers.Get( fb, frameIndex );
+-            return std::pair{ uint32_t( t.width ), uint32_t( t.height ) };
++    // A mip is written by one dispatch and sampled by the next. Put each
++    // producer in its own labeled iOS encoder and launch only valid pixels.
++    if( optionalPost && bloom.bloomIntensity > 0.0f )
++    {
++        const auto bloomPass = [&](const char *shader, uint32_t specialization, id<MTLTexture> dst) {
++            beginOptionalPost(@(shader));
++            shaders.Dispatch(enc, shader, {{0, specialization}}, b,
++                             uint32_t(dst.width), uint32_t(dst.height));
++            EndPass(enc);
+         };
+-
+-        {
+-            auto [ w, h ] = sizeOf( FB_IMAGE_INDEX_BLOOM );
+-            shaders.DispatchThreadgroups( enc,
+-                                          "CmBloomPreload",
+-                                          { { 0, accumIsPing ? 1u : 0u } },
+-                                          b,
+-                                          GroupCount( w, COMPUTE_BLOOM_APPLY_GROUP_SIZE_X ),
+-                                          GroupCount( h, COMPUTE_BLOOM_APPLY_GROUP_SIZE_Y ) );
+-        }
+-
+         constexpr FramebufferImageIndex mips[] = {
+-            FB_IMAGE_INDEX_BLOOM,      FB_IMAGE_INDEX_BLOOM_MIP1, FB_IMAGE_INDEX_BLOOM_MIP2, FB_IMAGE_INDEX_BLOOM_MIP3,
++            FB_IMAGE_INDEX_BLOOM, FB_IMAGE_INDEX_BLOOM_MIP1, FB_IMAGE_INDEX_BLOOM_MIP2, FB_IMAGE_INDEX_BLOOM_MIP3,
+             FB_IMAGE_INDEX_BLOOM_MIP4, FB_IMAGE_INDEX_BLOOM_MIP5, FB_IMAGE_INDEX_BLOOM_MIP6, FB_IMAGE_INDEX_BLOOM_MIP7,
+         };
+-        static_assert( std::size( mips ) == COMPUTE_BLOOM_STEP_COUNT + 1 );
+-
+-        for( uint32_t i = 0; i < COMPUTE_BLOOM_STEP_COUNT; i++ )
+-        {
+-            auto [ w, h ] = sizeOf( mips[ i + 1 ] );
+-            shaders.DispatchThreadgroups( enc,
+-                                          "CmBloomDownsample",
+-                                          { { 0, i } },
+-                                          b,
+-                                          GroupCount( w, COMPUTE_BLOOM_DOWNSAMPLE_GROUP_SIZE_X ),
+-                                          GroupCount( h, COMPUTE_BLOOM_DOWNSAMPLE_GROUP_SIZE_Y ) );
+-        }
+-        // start from the other side
+-        for( int i = COMPUTE_BLOOM_STEP_COUNT - 1; i >= 0; i-- )
+-        {
+-            auto [ w, h ] = sizeOf( mips[ i ] );
+-            shaders.DispatchThreadgroups( enc,
+-                                          "CmBloomUpsample",
+-                                          { { 0, uint32_t( i ) } },
+-                                          b,
+-                                          GroupCount( w, COMPUTE_BLOOM_UPSAMPLE_GROUP_SIZE_X ),
+-                                          GroupCount( h, COMPUTE_BLOOM_UPSAMPLE_GROUP_SIZE_Y ) );
+-        }
+-
+-        shaders.DispatchThreadgroups( enc,
+-                                      "CmBloomApply",
+-                                      { { 0, accumIsPing ? 1u : 0u } },
+-                                      b,
+-                                      GroupCount( uint32_t( ping.width ), COMPUTE_BLOOM_APPLY_GROUP_SIZE_X ),
+-                                      GroupCount( uint32_t( ping.height ), COMPUTE_BLOOM_APPLY_GROUP_SIZE_Y ) );
++        static_assert(std::size(mips) == COMPUTE_BLOOM_STEP_COUNT + 1);
++        bloomPass("CmBloomPreload", accumIsPing, framebuffers.Get(mips[0], frameIndex));
++        for (uint32_t i = 0; i < COMPUTE_BLOOM_STEP_COUNT; ++i)
++            bloomPass("CmBloomDownsample", i, framebuffers.Get(mips[i + 1], frameIndex));
++        for (int i = COMPUTE_BLOOM_STEP_COUNT - 1; i >= 0; --i)
++            bloomPass("CmBloomUpsample", uint32_t(i), framebuffers.Get(mips[i], frameIndex));
++        bloomPass("CmBloomApply", accumIsPing, accumIsPing ? pong : ping);
+         accumIsPing = !accumIsPing;
+-
+-        EndPass( enc );
+     }
+ 
+     // the same order as VulkanDevice::Render
+@@ -1179,6 +1169,7 @@
+         applyIf( e.radialBlur, postef.pRadialBlur, @"Radial blur" );
+         applyIf( e.vhs, postef.pVHS, @"VHS" );
+ 
++        beforeHud = false;
+         // draw geometry such as HUD into an upscaled framebuf
+         if( p.rasterHud )
+         {
+--- a/Source/Shaders/CmCas.comp
++++ b/Source/Shaders/CmCas.comp
+@@ -41,28 +41,26 @@
+ #include "CAS/ffx_a.h"
+ 
+     // CAS should operate in linear space 
+-    AF3 loadInput(const ASU2 p) 
+-    {    
++    AF3 loadInput(const ASU2 p)
++    {
++        // CAS samples a neighbourhood, including at the outermost pixel.
++        ivec2 size = textureSize(framebufUpscaledPing_Sampler, 0);
++        ivec2 pixel = clamp(p, ivec2(0), size - 1);
+         if (isSourcePing != 0)
+-        {
+-            return texelFetch(framebufUpscaledPing_Sampler, p, 0).rgb;
+-        }
+-        else
+-        {
+-            return texelFetch(framebufUpscaledPong_Sampler, p, 0).rgb;
+-        }               
++            return texelFetch(framebufUpscaledPing_Sampler, pixel, 0).rgb;
++        return texelFetch(framebufUpscaledPong_Sampler, pixel, 0).rgb;
+     }
+ 
+     void storeOutput(const ASU2 p, const AF4 color)
+     {
++        // Every 64-lane workgroup writes a 16x16 tile. The last tile can
++        // extend beyond both edges, e.g. the phone's 1173x540 drawable.
++        if (any(greaterThanEqual(p, imageSize(framebufUpscaledPing))) || any(lessThan(p, ivec2(0))))
++            return;
+         if (isSourcePing != 0)
+-        {
+             imageStore(framebufUpscaledPong, p, color);
+-        }
+         else
+-        {
+             imageStore(framebufUpscaledPing, p, color);
+-        }            
+     }
+ 
+     AF3 CasLoad(const ASU2 p) 
+--- a/Source/Shaders/CmBloomApply.comp
++++ b/Source/Shaders/CmBloomApply.comp
+@@ -74,8 +74,10 @@
+ 
+     vec3 bloom = globalUniform.bloomIntensity * textureLod( framebufBloom_Sampler, uv, 0 ).rgb;
+ 
+-    bloom += globalUniform.lensDirtIntensity * sampleDirtTexture( uv ) *
+-             textureLod( framebufBloom_Mip7_Sampler, uv, 0 ).rgb;
++    // The phone ships without the optional dirt mask (texture index zero).
++    if (globalUniform.dirtMaskTextureIndex != 0 && globalUniform.lensDirtIntensity > 0.0)
++        bloom += globalUniform.lensDirtIntensity * sampleDirtTexture( uv ) *
++                 textureLod( framebufBloom_Mip7_Sampler, uv, 0 ).rgb;
+ 
+     vec3 c = effect_loadFromSource( pix ) + bloom;
+ 
