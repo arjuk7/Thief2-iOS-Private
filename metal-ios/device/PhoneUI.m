@@ -44,8 +44,8 @@ int ThiefPhoneSetup(void) {
     NSURL *log = [docs URLByAppendingPathComponent:@"Thief2-last-launch.log"];
     freopen(log.fileSystemRepresentation,"w",stderr);
     setvbuf(stderr,NULL,_IOLBF,0);
-    NSURL *game = [docs URLByAppendingPathComponent:@"Thief2" isDirectory:YES];
-    [fm createDirectoryAtURL:game withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *gameLink = [docs URLByAppendingPathComponent:@"Thief2" isDirectory:YES];
+    [fm createDirectoryAtURL:gameLink withIntermediateDirectories:YES attributes:nil error:nil];
     UIWindow *setupWindow;
     UIWindowScene *scene=(UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject;
     if ([scene isKindOfClass:UIWindowScene.class]) setupWindow=[[UIWindow alloc] initWithWindowScene:scene];
@@ -55,6 +55,7 @@ int ThiefPhoneSetup(void) {
     [setupWindow makeKeyAndVisible];
     BOOL ready = NO;
     for (;;) {
+        NSURL *game = gameLink.URLByResolvingSymlinksInPath;
         NSString *issue = ThiefPhoneDataIssue(game);
         ready = issue == nil;
         fprintf(stderr, "[iphone data] root=%s; %s\n", game.fileSystemRepresentation,

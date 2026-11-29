@@ -37,9 +37,17 @@ jobs:
           sleep 3
           xcrun simctl io "$PHONE_UDID" screenshot "$RUNNER_TEMP/iphone-startup.png"
           swift metal-ios/verify-startup.swift "$RUNNER_TEMP/iphone-startup.png"
+      - name: Fetch reference interface from the public demo
+        id: reference
+        continue-on-error: true
+        run: python3 metal-ios/device/tests/demo-interface.py "$RUNNER_TEMP/demo-interface.crf"
       - name: Read localized font bytes with the game inside a guest data folder
         run: |
-          python3 metal-ios/device/tests/guest-font.py "$PHONE_UDID"
+          tests=metal-ios/device/tests
+          archive="$RUNNER_TEMP/demo-interface.crf"
+          args=("$PHONE_UDID")
+          if [[ "${{ steps.reference.outcome }}" == success ]]; then args+=("$archive"); fi
+          python3 "$tests/guest-font.py" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -160,20 +160,23 @@ index 2a80f5f..f668507 100644
  
     ConfigureContextPath(pResMan, dataPath);
 diff --git a/src/src/ui/uigame.cpp b/src/src/ui/uigame.cpp
-index 3a00008..b02b3d8 100644
+index 3a00008..8136904 100644
 --- a/src/src/ui/uigame.cpp
 +++ b/src/src/ui/uigame.cpp
-@@ -4,6 +4,9 @@
+@@ -4,6 +4,12 @@
  */
  
  // $Header: r:/t2repos/thief2/src/ui/uigame.cpp,v 1.16 1999/05/27 12:56:05 mahk Exp $
 +#if defined(__APPLE__)
 +#include <TargetConditionals.h>
++#if TARGET_OS_SIMULATOR
++#include <zlib.h>
++#endif
 +#endif
  #include <uigame.h>
  #include <appagg.h>
  
-@@ -64,33 +67,44 @@ void GameInitGUI(void)
+@@ -64,33 +70,51 @@ void GameInitGUI(void)
     AutoAppIPtr(ResMan); 
     char buf[256] = "default\\font";
     cfg_get_lang("gui_font",buf,sizeof(buf)); 
@@ -185,7 +188,8 @@ index 3a00008..b02b3d8 100644
 -   // Minimal/older phone configs may omit gui_font, leaving default\font.
 -   if (!gGUIFont)
 +   const char *chosen = buf;
-+   const char *fallbacks[] = {"intrface\\smalfont", "intrface\\textfont", "intrface\\fontaa12", "intrface\\fontaa16"};
++   const char *fallbacks[] = {"intrface\\smalfont", "intrface\\textfont", "intrface\\fontaa12", "intrface\\fontaa16",
++                              "default\\font", "editor\\textfont"};
 +   for (const char *fallback : fallbacks)
     {
 -      fprintf(stderr, "[iphone font] Cannot bind '%s'; trying retail fonts\n", buf);
@@ -220,12 +224,18 @@ index 3a00008..b02b3d8 100644
 +#if TARGET_OS_SIMULATOR
 +   if (getenv("THIEF_VERIFY_ARCHIVE_FONT"))
 +   {
-+      const char marker[] = "synthetic interface resource test";
++      const char *expected = getenv("THIEF_VERIFY_ARCHIVE_FONT");
++      char observed[64] = "unreadable";
 +      const void *bytes = gGUIFont->Lock();
-+      const bool ok = bytes && gGUIFont->GetSize() == sizeof(marker) - 1 &&
-+                      memcmp(bytes, marker, sizeof(marker) - 1) == 0;
++      if (bytes)
++      {
++         const long size = gGUIFont->GetSize();
++         snprintf(observed, sizeof(observed), "%ld/%08lx", size,
++                  (unsigned long)crc32(0, (const Bytef *)bytes, (uInt)size));
++      }
++      const bool ok = !strcmp(observed, expected);
 +      if (bytes) gGUIFont->Unlock();
-+      fprintf(stderr, "[iphone resource test] %s\n", ok ? "PASS" : "FAIL");
++      fprintf(stderr, "[iphone resource test] %s %s\n", ok ? "PASS" : "FAIL", observed);
 +      fflush(stderr);
 +      _Exit(ok ? 0 : 1);
 +   }
