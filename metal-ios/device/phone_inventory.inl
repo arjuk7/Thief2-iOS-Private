@@ -56,6 +56,7 @@ void PhoneUse(int phase, int itemOnly)
          return;
       }
       auto finish = gItemStartFrob;
+      if (finish.src_loc == kFrobLocInv) set_expiration(kCurrentItem);
       finish.ms_down = GetSimTime() - gItemStartTime + 1;
       gItemStartTime = NO_START_TIME;
       FrobExecute(&finish);
@@ -70,17 +71,28 @@ void PhoneUse(int phase, int itemOnly)
    build_item_frob(item, world, &gItemStartFrob);
    gItemStartFrob.frobber = PlayerObject();
    gItemStartTime = GetSimTime();
-   if (item) set_expiration(kCurrentItem);
+   if (item) {
+      gSelExpired[kCurrentItem] = NO_EXPIRATION;
+#ifdef TOOL_HAND_ART
+      if (world) pInventory->Wield(kCurrentItem);
+#endif
+   }
    FrobExecute(&gItemStartFrob);
 }
 void PhoneStow(void) { if (pInventory) clear_weapon_command(); }
 void PhoneWheel(int ring, int phase, float x, float up)
 {
-   if (phase == 0) { InvUIRadialSetMouse(FALSE); InvUIRadialSetActive(TRUE); }
-   if (!InvUIRadialActive()) return;
+   if (phase == 0) {
+      if (InvUIRadialActive()) return;
+      InvUIRadialSetMouse(FALSE);
+      InvUIRadialSetActive(TRUE);
+      if (InvUIRadialActive()) gPhoneWheelRing = ring;
+   }
+   if (!InvUIRadialActive() || gPhoneWheelRing != ring) return;
    if (phase == 1) InvUIRadialSetStick(ring, x, up);
    if (phase == 2 || phase == 3) {
       if (phase == 2) radial_apply(ring);
+      gPhoneWheelRing = -1;
       radial_close(FALSE);
    }
 }

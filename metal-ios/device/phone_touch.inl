@@ -33,7 +33,7 @@ static void releaseLean() {
 }
 static void phoneEnd(PhoneContact &c,bool cancel,Uint32 now) {
    switch (c.role) {
-      case kPhoneMove: PhoneMove(0,0,0); break;
+      case kPhoneMove: if (wheelRing < 0) PhoneMove(0,0,0); break;
       case kPhoneAttack: if (!c.handled) PhoneAttack(cancel ? 2 : 1); break;
       case kPhoneJump: PhoneJump(0); break;
       case kPhoneInteract: PhoneUse(cancel ? 2 : 1,0); break;

@@ -1,0 +1,47 @@
+--- a/src/src/dark/drkinvui.cpp
++++ b/src/src/dark/drkinvui.cpp
+@@ -132,6 +132,7 @@
+    float y;
+ };
+ 
++static int gPhoneWheelRing = -1;
+ static BOOL gInvRadialActive = FALSE;
+ static float gInvRadialSavedTimeScale = 1.0f;
+ static float gInvRadialTimeScale = 0.15f;
+@@ -1787,10 +1788,16 @@
+       if (radialFont)
+          gr_set_font(radialFont);
+    }
+-   render_radial_ring(0, gInvRadial[0], width * 3 / 10, height / 2,
+-                      radius, gInvRadialMouse ? "WEAPONS" : "WEAPONS - LEFT STICK", "NO WEAPON");
+-   render_radial_ring(1, gInvRadial[1], width * 7 / 10, height / 2,
+-                      radius, gInvRadialMouse ? "ITEMS" : "ITEMS - RIGHT STICK", "NO ITEM");
++   if (gPhoneWheelRing >= 0) {
++      const int ring = gPhoneWheelRing;
++      render_radial_ring(ring, gInvRadial[ring], width / 2, height / 2, radius,
++          ring ? "ITEMS" : "WEAPONS", ring ? "NO ITEM" : "NO WEAPON");
++   } else {
++      render_radial_ring(0, gInvRadial[0], width * 3 / 10, height / 2,
++                         radius, gInvRadialMouse ? "WEAPONS" : "WEAPONS - LEFT STICK", "NO WEAPON");
++      render_radial_ring(1, gInvRadial[1], width * 7 / 10, height / 2,
++                         radius, gInvRadialMouse ? "ITEMS" : "ITEMS - RIGHT STICK", "NO ITEM");
++   }
+    gInvRadialLogged = TRUE;
+    if (gInvRadialMouse)
+    {
+--- a/src/unixsrc/render/opengl.cpp
++++ b/src/unixsrc/render/opengl.cpp
+@@ -2706,7 +2706,12 @@
+       motionX = motionY = 0;
+    };
+ #ifdef __IPHONEOS__
+-   phoneTouchMode(g_relativeMouse && g_focused);
++   bool missionControls = g_relativeMouse && g_focused;
++#ifdef DARK_RT
++   // A coordinate outside the view hits only while the settings panel owns input.
++   if (g_rt && darkrt::MobileGraphicsHit(-1, -1)) missionControls = false;
++#endif
++   phoneTouchMode(missionControls);
+ #endif
+    while (SDL_PollEvent(&event)) {
+ #if defined(DARK_RT) && defined(__IPHONEOS__)

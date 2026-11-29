@@ -15,6 +15,7 @@ git -C "$root/engine" apply --reverse --check "$device/resource-startup.patch" 2
 git -C "$root/engine" apply --reverse --check "$device/guest-resources.patch" 2>/dev/null || git -C "$root/engine" apply "$device/guest-resources.patch"
 git -C "$root/engine" apply --reverse --check "$device/enhanced-lighting.patch" 2>/dev/null || git -C "$root/engine" apply "$device/enhanced-lighting.patch"
 git -C "$root/engine" apply --reverse --check "$device/presentation.patch" 2>/dev/null || git -C "$root/engine" apply "$device/presentation.patch"
+git -C "$root/engine" apply --reverse --check "$device/touch-wheel.patch" 2>/dev/null || git -C "$root/engine" apply "$device/touch-wheel.patch"
 cp "$device/phone_touch.inl" "$device/PhoneControls.h" "$src/unixsrc/render/"
 for entry in "src/dark/drkinvui.cpp phone_inventory.inl" "src/framewrk/gen_bind.cpp phone_motion.inl"; do
   read -r unit bridge <<< "$entry"
@@ -31,6 +32,9 @@ fetch() {
   if [[ ! -d "$root/$1/.git" ]]; then git clone --quiet --depth=1 --branch "$3" "https://github.com/$2.git" "$root/$1"; fi
 }
 fetch SDL libsdl-org/SDL release-2.32.10
+# Replay concurrent SDL contacts against the same gesture handler compiled into the game.
+c++ -std=c++17 -I "$root/SDL/include" "$device/tests/touch-controls.cpp" -o "$root/test-touch"
+"$root/test-touch"
 fetch png pnggroup/libpng v1.6.54
 fetch squirrel albertodemichelis/squirrel v3.2
 fetch ogg xiph/ogg v1.3.5
