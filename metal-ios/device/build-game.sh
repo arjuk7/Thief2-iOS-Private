@@ -11,6 +11,7 @@ else
 fi
 src="$root/engine/src"
 git -C "$root/engine" apply --reverse --check "$device/engine-device.patch" 2>/dev/null || git -C "$root/engine" apply "$device/engine-device.patch"
+git -C "$root/engine" apply --reverse --check "$device/resource-startup.patch" 2>/dev/null || git -C "$root/engine" apply "$device/resource-startup.patch"
 cp "$device/phone_touch.inl" "$src/unixsrc/render/"
 prefix="$root/prefix"
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")

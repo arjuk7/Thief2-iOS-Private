@@ -29,6 +29,10 @@ jobs:
           path: .ccache
           key: thief-iphone-cc-v1-${{ github.run_id }}
           restore-keys: thief-iphone-cc-v1-
+      - name: Test import readiness
+        run: |
+          xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I metal-ios/device metal-ios/device/test-phone-resources.m -o "$RUNNER_TEMP/test-phone-resources"
+          "$RUNNER_TEMP/test-phone-resources"
       - name: Build and package
         run: |
           set -o pipefail

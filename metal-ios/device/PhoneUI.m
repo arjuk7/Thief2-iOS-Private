@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "PhoneResources.h"
 
 static UIWindow *gameWindow(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
@@ -26,13 +27,16 @@ int ThiefPhoneSetup(void) {
     [setupWindow makeKeyAndVisible];
     BOOL ready = NO;
     for (;;) {
-        NSArray *entries = [fm contentsOfDirectoryAtPath:game.path error:nil];
-        NSSet *files = [NSSet setWithArray:[entries valueForKey:@"lowercaseString"] ?: @[]];
-        ready = [files containsObject:@"cam.cfg"] && [files containsObject:@"miss8.mis"];
-        NSString *message = ready ? @"Choose a renderer. In a mission, drag on the left to walk and on the right to look. The top and bottom buttons handle actions." : @"In Files, open On My iPhone or iPad → Thief II Metal → Thief2. Copy the contents of your installed PC game folder there. cam.cfg and miss8.mis must be directly inside Thief2. Then tap Check Again.";
+        NSString *issue = ThiefPhoneDataIssue(game);
+        ready = issue == nil;
+        fprintf(stderr, "[iphone data] root=%s; %s\n", game.fileSystemRepresentation,
+            issue ? issue.UTF8String : "configuration and interface resources found");
+        NSString *message = ready
+            ? @"Original Lighting uses the game's original lighting. Path Tracing uses Metal. Enhanced realtime lighting without path tracing is not available yet.\n\nIn a mission, drag left to walk and right to look. Use the labeled action buttons."
+            : [NSString stringWithFormat:@"%@\n\nCopy the complete installed PC game into Thief2, including its res folder. cam.cfg, dark.cfg and miss8.mis belong directly inside Thief2. In LiveContainer, use this app's existing data folder. Then tap Check Again.", issue];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Thief II Metal" message:message preferredStyle:UIAlertControllerStyleAlert];
         __block int selection = -1;
-        [alert addAction:[UIAlertAction actionWithTitle:ready ? @"Play · Classic" : @"Check Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){selection=0;}]];
+        [alert addAction:[UIAlertAction actionWithTitle:ready ? @"Play · Original Lighting" : @"Check Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){selection=0;}]];
         if (ready && [fm fileExistsAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/RTGL1.framework/RTGL1"]])
             [alert addAction:[UIAlertAction actionWithTitle:@"Play · Path Tracing" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){selection=1;}]];
         UIViewController *root = setupWindow.rootViewController;

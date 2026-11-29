@@ -1,0 +1,88 @@
+diff --git a/src/src/framewrk/resapp.c b/src/src/framewrk/resapp.c
+--- a/src/src/framewrk/resapp.c
++++ b/src/src/framewrk/resapp.c
+@@ -90,13 +90,21 @@
+    if (config_get_raw("resname_base", path, sizeof(path)))
+       ISearchPath_AddPath(newContext, path);
+ 
+-   {
+-      char install[80] = ".";
+-      config_get_raw("install_path", install, sizeof(install));
+-      sprintf(path, "%s\\patch", install);
+-      ISearchPath_AddPath(newContext, path);
+-   }
+-
++   {
++      char install[80] = ".";
++#ifndef __IPHONE_OS_VERSION_MIN_REQUIRED
++      config_get_raw("install_path", install, sizeof(install));
++#endif
++      sprintf(path, "%s\\patch", install);
++      ISearchPath_AddPath(newContext, path);
++   }
++
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++   // Reused LiveContainer data may contain a previous container's absolute
++   // resname_base. Always make the imported retail archives reachable.
++   ISearchPath_AddPath(newContext, ".\\res");
++#endif
++
+    ISearchPath_AddPath(newContext, ".");
+    if (dataPath && dataPath[0])
+       ISearchPath_AddPath(newContext, dataPath);
+diff --git a/src/src/ui/uigame.cpp b/src/src/ui/uigame.cpp
+--- a/src/src/ui/uigame.cpp
++++ b/src/src/ui/uigame.cpp
+@@ -65,8 +65,35 @@
+    char buf[256] = "default\\font";
+    cfg_get_lang("gui_font",buf,sizeof(buf)); 
+    strip_trailing(buf);
+-   gGUIFont = pResMan->Bind(buf,RESTYPE_FONT,NULL); 
+-   AssertMsg(gGUIFont,"Cannot find GUI font"); 
++   buf[sizeof(buf) - 1] = '\0';
++   gGUIFont = pResMan->Bind(buf,RESTYPE_FONT,NULL);
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++   // Minimal/older phone configs may omit gui_font, leaving default\font.
++   if (!gGUIFont)
++   {
++      fprintf(stderr, "[iphone font] Cannot bind '%s'; trying retail fonts\n", buf);
++      gGUIFont = pResMan->Bind("intrface\\smalfont",RESTYPE_FONT,NULL);
++      if (!gGUIFont)
++         gGUIFont = pResMan->Bind("intrface\\textfont",RESTYPE_FONT,NULL);
++   }
++   if (!gGUIFont)
++   {
++      char search[4096] = "";
++      config_get_raw("resname_base", search, sizeof(search));
++      search[sizeof(search) - 1] = '\0';
++      fprintf(stderr, "[iphone font] resname_base=%s; fallbacks=.\\res;.\n", search);
++      PlatformShowError("Thief II - Interface resources",
++         "The game cannot open its interface font. Check that the complete "
++         "res folder, including intrface.crf, was copied into Thief2. "
++         "The archive may be missing, incomplete, or unreadable. "
++         "Details are in Thief2-last-launch.log in the app's Documents folder.");
++      fflush(stderr);
++      exit(2);
++   }
++   fprintf(stderr, "[iphone font] GUI font bound successfully\n");
++#else
++   AssertMsg(gGUIFont,"Cannot find GUI font");
++#endif
+    LGadSetDefaultFont(gGUIFont); 
+    metaSndInit("game");
+ }
+diff --git a/src/unixsrc/entry/main.cpp b/src/unixsrc/entry/main.cpp
+--- a/src/unixsrc/entry/main.cpp
++++ b/src/unixsrc/entry/main.cpp
+@@ -285,5 +285,10 @@
+     bool explicitContent = false;
+-    const char *requestedGamePath = nullptr;
++#ifdef __IPHONE_OS_VERSION_MIN_REQUIRED
++    // The native picker is authoritative, including after a LiveContainer update.
++    const char *requestedGamePath = std::getenv("DARK_GAME_PATH");
++#else
++    const char *requestedGamePath = nullptr;
++#endif
+     std::vector<const char *> arguments;
+     arguments.reserve(argc);
+     arguments.push_back(argv[0]);
