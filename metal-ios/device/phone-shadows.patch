@@ -194,7 +194,17 @@
        Position *pos = ObjPosGet(obj);
 --- a/src/src/render/objlight.c
 +++ b/src/src/render/objlight.c
-@@ -837,7 +837,7 @@
+@@ -8,6 +8,9 @@
+ 
+ #include <lg.h>
+ #include <math.h>
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include <string.h>
+ #include <stdio.h>
+ #include <ctype.h>
+@@ -837,7 +840,7 @@
  static int gl_table_index[GL_ANIM_MAX];
  static float gl_table_max[GL_ANIM_MAX], gl_table_radius[GL_ANIM_MAX], gl_table_inner[GL_ANIM_MAX];
  static int gl_table_owner[GL_ANIM_MAX];
@@ -203,7 +213,7 @@
  extern void RenderRTGameObjectKind(unsigned int obj, char *arch, int an, char *model, int mn);
  
  // a flame's light, by its object's archetype or model (a torch, a candle, a
-@@ -914,8 +914,12 @@
+@@ -914,8 +917,12 @@
        gl_table_n = ObjAnimLightTable(gl_table_index, gl_table_max, gl_table_radius,
                                       gl_table_inner, gl_table_owner, GL_ANIM_MAX);
        gl_table_lights = num_light;
@@ -217,11 +227,11 @@
     }
     // the nearest animated lights (by how far their reach is from the
     // camera), those already real-time kept a little longer
-@@ -985,6 +989,60 @@
+@@ -985,6 +992,60 @@
        o->flicker = 0;
        o->size = 0.25f;
     }
-+#ifdef __IPHONEOS__
++#if defined(__APPLE__) && TARGET_OS_IOS
 +   // Fixed lamps are already in the lightmap. In spare slots send the strongest
 +   // lamps reaching this cell as shadow-only lights (kind 2).
 +   if (count < want) {
