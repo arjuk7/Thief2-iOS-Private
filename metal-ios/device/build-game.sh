@@ -3,8 +3,10 @@ set -euo pipefail
 device=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "${1:?prepared build root}" && pwd)
 sdk=iphoneos
+target_arch=arm64
 if [[ ${2:-} == simulator ]]; then
   sdk=iphonesimulator
+  target_arch=$(uname -m)
 else
   framework=$(cd "${2:?directory containing built RTGL1 framework}" && pwd)/RTGL1.framework
   test -f "$framework/shaders/RtRaygenPrimary.metallib"
@@ -27,7 +29,7 @@ for entry in "src/dark/drkinvui.cpp phone_inventory.inl" "src/framewrk/gen_bind.
   fi
 done
 prefix="$root/prefix"
-common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
+common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sdk" "-DCMAKE_OSX_ARCHITECTURES=$target_arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY "-DCMAKE_INSTALL_PREFIX=$prefix")
 if command -v ccache >/dev/null; then common+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
 fetch() {
   if [[ ! -d "$root/$1/.git" ]]; then git clone --quiet --depth=1 --branch "$3" "https://github.com/$2.git" "$root/$1"; fi
