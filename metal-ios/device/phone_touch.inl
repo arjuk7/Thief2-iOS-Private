@@ -46,7 +46,7 @@ static void phoneEnd(PhoneContact &c,bool cancel,Uint32 now) {
       return;
    }
    if (cancel || c.moved || c.handled || now-c.start > 330) return;
-   if (c.role == kPhoneItem) { PhoneUse(0,1); PhoneUse(1,1); }
+   if (c.role == kPhoneItem || (c.role == kPhoneStance && c.nativeHud)) { PhoneUse(0,1); PhoneUse(1,1); }
    if (c.role != kPhoneLeanLeft && c.role != kPhoneLeanRight && c.role != kPhoneWeapon) return;
    if (lastTapRole == c.role && now-lastTapTime <= 320 &&
        distance(c.x-lastTapX,c.y-lastTapY) <= 32) {
@@ -72,6 +72,11 @@ static void phoneTouchMode(bool playing) {
    if (!playing) return;
    bool drawing = false;
    for (auto &c : contacts) {
+      if (c.role == kPhoneStance && c.nativeHud && !c.moved && !c.handled &&
+          wheelRing < 0 && SDL_GetTicks()-c.start >= 300 &&
+          std::none_of(contacts.begin(),contacts.end(),[](const PhoneContact &other) {
+             return phoneInventoryRole(other.role) || other.role==kPhoneAttack || other.role==kPhoneInteract;
+          })) c.role = kPhoneItem;
       if (phoneInventoryRole(c.role) && !c.handled && !c.moved && wheelRing < 0 &&
           SDL_GetTicks()-c.start >= 300) wheelBegin(c);
       if (c.role == kPhoneAttack && c.bow && !c.handled) drawing = true;
@@ -104,9 +109,9 @@ static void phoneDrag(PhoneContact &c,float x,float y,Uint32 now) {
       float magnitude = length < 6 ? 0 : std::min(1.f,(length-6)/94.f);
       if (length > 0) PhoneMove(dx/length*magnitude,-dy/length*magnitude,length<70);
    } else if (c.role == kPhoneStance && !c.handled) {
-      if (fabs(dy)>=18 && fabs(dy)>fabs(dx)*1.35 && now-c.start<=420) {
+      if (fabs(dy)>=16 && fabs(dy)>fabs(dx)) {
          PhoneStance(dy>0); c.handled=true;
-      } else if (c.moved && (fabs(dx)>fabs(dy)*1.35 || now-c.start>420)) c.role=kPhoneLook;
+      }
    } else if (c.role == kPhoneAttack && c.bow && !c.handled && PhoneHit(x,y)==kPhoneCancelBow) {
       PhoneAttack(2); c.handled=true;
    }
@@ -129,7 +134,7 @@ static bool phoneTouchEvent(const SDL_Event &event) {
    if (event.type==SDL_FINGERDOWN) {
       if (it!=contacts.end() || wheelRing>=0) return true;
       int role=PhoneHit(x,y);
-      bool native=false;
+      bool native=role==kPhoneStance && nativeSlot(t.x,t.y)==kPhoneItem;
       if (role<0) { role=nativeSlot(t.x,t.y); native=role>=0; }
       if (role<0) role=t.x<.48f ? kPhoneMove : kPhoneLook;
       if (std::any_of(contacts.begin(),contacts.end(),[&](const PhoneContact &c){

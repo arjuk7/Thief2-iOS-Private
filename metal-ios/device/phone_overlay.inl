@@ -1,8 +1,10 @@
 #import "PhoneControls.h"
+#import "PhoneStanceZone.h"
 
 static UIView *phoneHUD;
 static UIImageView *icons[kPhoneControlCount];
 static UILabel *hint;
+static UIView *stanceZone;
 static CGRect touchBoxes[kPhoneControlCount];
 static int shownWeapon, shownPrompt, activeLean, activeRing = -1;
 static BOOL showingCancel;
@@ -39,6 +41,7 @@ void PhoneDisplay(int weapon, int prompt, int drawing, int lean, int ring)
     icons[kPhoneInteract].image = controlImage(prompts[prompt]);
     hint.text = labels[prompt];
     hint.hidden = ring >= 0;
+    stanceZone.hidden = ring >= 0;
     for (int i=kPhoneAttack; i<kPhoneControlCount; ++i) {
         icons[i].hidden = ring >= 0 || (i == kPhoneCancelBow && !drawing);
         icons[i].alpha = (i == kPhoneLeanLeft || i == kPhoneLeanRight) ?
@@ -56,12 +59,22 @@ void ThiefPhoneOverlay(int visible)
         phoneHUD.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         phoneHUD.userInteractionEnabled = NO;
         [w addSubview:phoneHUD];
+        stanceZone = [UIView new];
+        stanceZone.backgroundColor = [UIColor colorWithWhite:0 alpha:.08];
+        stanceZone.layer.borderWidth = 1;
+        stanceZone.layer.borderColor = [UIColor colorWithWhite:.85 alpha:.27].CGColor;
+        stanceZone.layer.cornerRadius = 8;
+        [phoneHUD addSubview:stanceZone];
         for (int i=kPhoneAttack; i<kPhoneControlCount; ++i) {
             UIImageView *icon = [[UIImageView alloc] initWithImage:controlImage(controlNames[i])];
             icon.contentMode = UIViewContentModeScaleAspectFit;
             icon.backgroundColor = [UIColor colorWithWhite:.08 alpha:.55];
             icon.layer.borderWidth = 1;
             icon.layer.borderColor = [UIColor colorWithWhite:.85 alpha:.38].CGColor;
+            if (i == kPhoneStance) {
+                icon.backgroundColor = UIColor.clearColor;
+                icon.layer.borderWidth = 0;
+            }
             icons[i] = icon;
             [phoneHUD addSubview:icon];
         }
@@ -76,14 +89,19 @@ void ThiefPhoneOverlay(int visible)
     positionIcon(kPhoneLeanLeft,l+25,t+24,50,48,25);
     positionIcon(kPhoneLeanRight,r-25,t+24,50,48,25);
     positionIcon(kPhonePause,l+83,t+24,48,46,25);
-    positionIcon(kPhoneAttack,r-74,b-128,60,60,51);
-    positionIcon(kPhoneInteract,r-137,b-90,54,54,43);
-    positionIcon(kPhoneJump,r-74,b-65,52,52,42);
-    positionIcon(kPhoneStance,r-26,b-32,50,64,28);
+    PhoneStanceRect zone = PhoneStanceZone(r,b,safe.size.width,safe.size.height);
+    CGRect zoneFrame = CGRectMake(zone.x,zone.y,zone.width,zone.height);
+    stanceZone.frame = zoneFrame;
+    touchBoxes[kPhoneStance] = zoneFrame;
+    icons[kPhoneStance].frame = CGRectMake(r-32,zone.y+zone.height/2-12,24,24);
+
+    positionIcon(kPhoneAttack,r-47,zone.y-64,60,60,51);
+    positionIcon(kPhoneInteract,r-172,zone.y-68,54,54,43);
+    positionIcon(kPhoneJump,r-108,zone.y-28,52,52,42);
     positionIcon(kPhoneWeapon,l+30,b-30,54,54,26);
-    positionIcon(kPhoneItem,r-104,b-25,50,46,26);
-    positionIcon(kPhoneCancelBow,r-150,b-160,54,54,40);
-    hint.frame=CGRectMake(r-184,b-70,94,17);
+    positionIcon(kPhoneItem,zone.x-28,b-26,50,46,26);
+    positionIcon(kPhoneCancelBow,r-146,zone.y-119,54,54,40);
+    hint.frame=CGRectMake(r-214,zone.y-33,83,17);
     PhoneDisplay(shownWeapon,shownPrompt,showingCancel,activeLean,activeRing);
 }
 void PhoneSize(float *width,float *height)
