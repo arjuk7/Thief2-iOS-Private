@@ -100,7 +100,7 @@ void ThiefPhoneOverlay(int visible)
     positionIcon(kPhoneJump,r-108,zone.y-28,52,52,42);
     positionIcon(kPhoneWeapon,l+30,b-30,54,54,26);
     positionIcon(kPhoneItem,zone.x-28,b-26,50,46,26);
-    positionIcon(kPhoneCancelBow,r-146,zone.y-119,54,54,40);
+    positionIcon(kPhoneCancelBow,r-146,zone.y-129,54,54,40);
     hint.frame=CGRectMake(r-214,zone.y-33,83,17);
     PhoneDisplay(shownWeapon,shownPrompt,showingCancel,activeLean,activeRing);
 }
