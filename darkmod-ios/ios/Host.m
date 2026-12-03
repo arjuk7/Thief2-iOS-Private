@@ -100,10 +100,23 @@ extern void TDMEngineFrame(void);
     _display=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; _starting=NO;
 }
-- (void)frame:(CADisplayLink *)link { if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+- (void)frame:(CADisplayLink *)link {
+    UIApplicationState state=UIApplication.sharedApplication.applicationState;
+#if TARGET_OS_SIMULATOR
+    static NSInteger previousState=-1;
+    static BOOL firstFrame=YES;
+    if (_training && previousState!=state) {
+        NSLog(@"Training display link, application state %ld", (long)state);
+        previousState=state;
+    }
+#endif
+    if (state!=UIApplicationStateActive) return;
     TDMEngineFrame();
 #if TARGET_OS_SIMULATOR
-    if (_training) TDMTrainingFrame();
+    if (_training) {
+        if (firstFrame) { NSLog(@"First engine frame completed"); firstFrame=NO; }
+        TDMTrainingFrame();
+    }
 #endif
 }
 @end

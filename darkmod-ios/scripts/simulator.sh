@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-action=${1:?boot or run}
+action=${1:?boot, launch, sample or verify}
 root=${RUNNER_TEMP:?}/tdm
 mkdir -p "$root/smoke"
 if [[ "$action" == boot ]]; then
@@ -20,25 +20,42 @@ PY
 fi
 device=$(cat "$root/smoke/device")
 bundle=org.arjuk7.thedarkmod.ios
-python3 - "$device" <<'PY'
+if [[ "$action" == launch ]]; then
+  python3 - "$device" <<'PY'
 import subprocess, sys
 subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=360)
 PY
-xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
+  xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
+  guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
+  mkdir -p "$guest/tmp"
+  # The restored CI cache is a disposable local copy. Move it into the guest's source folder.
+  mv "$PWD/tdm-ci-data" "$guest/tmp/training-import"
+  launch=$(xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training)
+  echo "$launch"
+  pid=${launch##*: }
+  printf '%s\n' "$pid" > "$root/app-pid"
+  exit
+fi
 guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
+pid=$(cat "$root/app-pid")
+receipt="$guest/Documents/darkmod/training-replay.txt"
 save_engine_log() {
   if [[ -f "$guest/Documents/DarkMod-last-launch.log" ]]; then
     cp "$guest/Documents/DarkMod-last-launch.log" "$root/smoke/engine.log"
   fi
 }
 trap save_engine_log EXIT
-mkdir -p "$guest/tmp"
-# The restored CI cache is a disposable local copy. Move it into the guest's source folder.
-mv "$PWD/tdm-ci-data" "$guest/tmp/training-import"
-launch=$(xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training)
-echo "$launch"
-pid=${launch##*: }
-receipt="$guest/Documents/darkmod/training-replay.txt"
+if [[ "$action" == sample ]]; then
+  # Keep a stack from the actual loading process even if a later stage times out.
+  for i in {1..30}; do
+    if [[ -e "$receipt" ]] || ! kill -0 "$pid" 2>/dev/null; then exit 0; fi
+    sleep 3
+  done
+  /usr/bin/sample "$pid" 3 10 -file "$root/smoke/loading-stacks.txt" >/dev/null 2>&1 || true
+  xcrun simctl io "$device" screenshot "$root/smoke/loading.png" || true
+  exit
+fi
+[[ "$action" == verify ]]
 for i in {1..180}; do
   if [[ -e "$receipt" ]]; then
     cp "$receipt" "$root/smoke/"
@@ -56,5 +73,9 @@ for i in {1..180}; do
   fi
   sleep 3
 done
+if kill -0 "$pid" 2>/dev/null; then
+  /usr/bin/sample "$pid" 2 20 -file "$root/smoke/app-stacks.txt" >/dev/null 2>&1 || true
+  xcrun simctl io "$device" screenshot "$root/smoke/last-frame.png" || true
+fi
 tail -50 "$root/smoke/stdout.log" "$root/smoke/stderr.log" || true
 exit 1

@@ -458,6 +458,16 @@
  
  #ifdef __ANDROID__ //karin: char is unsigned on arm
  typedef int tty_char_t; // signed char, char is unsigned
+@@ -523,7 +523,9 @@
+ 	memset( &asyncThread, 0, sizeof( asyncThread ) );
+ 	asyncThreadShutdown = false;
+ 	exit_spawn[0] = '\0';
++#ifndef TDM_IOS
+ 	Posix_InitSigs();
++#endif
+ 	// set the base time
+ 	Sys_Milliseconds();
+ 	Posix_InitPThreads();
 @@ -975,14 +980,14 @@
  
  	tty_Hide();
@@ -492,3 +502,17 @@
  	tty_Show();
  }
  
+--- a/Q3E/src/main/jni/darkmod/game/Game_local.cpp
++++ b/Q3E/src/main/jni/darkmod/game/Game_local.cpp
+@@ -5910,6 +5910,11 @@
+ 		mapEnt = mapFile->GetEntity( i );
+ 		args = mapEnt->epairs;
+ 		const char *entName = args.GetString("name");
++#ifdef TDM_SIMULATOR_REPLAY
++        if ( i % 64 == 1 ) {
++            Printf("Loading map entity %d/%d: %s\n", i, numEntities, entName);
++        }
++#endif
+ 
+ #ifdef LOGBUILD
+ 		// Tels: This might need a lot of time, even when the logging is disabled, so make

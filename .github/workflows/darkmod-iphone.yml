@@ -114,8 +114,16 @@ jobs:
           key: official-training-214-v1
           enableCrossOsArchive: true
           fail-on-cache-miss: true
-      - name: Launch the official map and exercise the shared controls
-        run: bash darkmod-ios/scripts/simulator.sh run
+      - name: Import the official data and launch the Training Mission
+        run: bash darkmod-ios/scripts/simulator.sh launch
+      - name: Capture a stack if the mission is still loading
+        run: bash darkmod-ios/scripts/simulator.sh sample
+      - uses: actions/upload-artifact@v4
+        with:
+          name: training-load-sample
+          path: ${{ runner.temp }}/tdm/smoke
+      - name: Verify mission gameplay and shared controls
+        run: bash darkmod-ios/scripts/simulator.sh verify
       - uses: actions/upload-artifact@v4
         if: always()
         with:
