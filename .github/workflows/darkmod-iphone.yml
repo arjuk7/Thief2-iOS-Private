@@ -56,17 +56,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: assets
         with:
           path: tdm-ci-data
           key: official-training-214-v1
           enableCrossOsArchive: true
+          lookup-only: true
       - name: Install official 2.14 game data for the simulator
         if: steps.assets.outputs.cache-hit != 'true'
         run: bash darkmod-ios/scripts/training-data.sh tdm-ci-data
+      - uses: actions/cache/save@v4
+        if: steps.assets.outputs.cache-hit != 'true'
+        with:
+          path: tdm-ci-data
+          key: official-training-214-v1
+          enableCrossOsArchive: true
   simulator:
-    needs: [iphone, training-data]
+    needs: training-data
     runs-on: macos-15-intel
     timeout-minutes: 65
     steps:
@@ -75,12 +82,6 @@ jobs:
           persist-credentials: false
       - name: Boot iPhone 16 Pro Max
         run: bash darkmod-ios/scripts/simulator.sh boot
-      - uses: actions/cache/restore@v4
-        with:
-          path: tdm-ci-data
-          key: official-training-214-v1
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
       - name: Build for iPhone Simulator
         run: |
           root="$RUNNER_TEMP/tdm"
@@ -88,6 +89,12 @@ jobs:
           engine="$root/mobile/Q3E/src/main/jni/darkmod"
           cmake -S darkmod-ios -B "$root/sim" -G Ninja -DTDM_ENGINE="$engine" -DTDM_SHADER_PACK="$root/resources/z_tdm_ios.pk4" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
           cmake --build "$root/sim" --parallel 3 --target TheDarkMod
+      - uses: actions/cache/restore@v4
+        with:
+          path: tdm-ci-data
+          key: official-training-214-v1
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Launch the official map and exercise the shared controls
         run: bash darkmod-ios/scripts/simulator.sh run
       - uses: actions/upload-artifact@v4

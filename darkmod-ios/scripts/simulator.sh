@@ -27,8 +27,11 @@ PY
 xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
 guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
 mkdir -p "$guest/tmp"
-cp -cR "$PWD/tdm-ci-data" "$guest/tmp/training-import" || { echo "Staging official data failed"; exit 1; }
-xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training
+# The restored CI cache is a disposable local copy. Move it into the guest's source folder.
+mv "$PWD/tdm-ci-data" "$guest/tmp/training-import"
+launch=$(xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training)
+echo "$launch"
+pid=${launch##*: }
 receipt="$guest/Documents/darkmod/training-replay.txt"
 for i in {1..180}; do
   if [[ -e "$receipt" ]]; then
@@ -37,6 +40,13 @@ for i in {1..180}; do
     xcrun simctl io "$device" screenshot "$root/smoke/training.png"
     grep -qx 'result=pass' "$receipt"
     exit
+  fi
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "Training app exited before writing its receipt"
+    for crash in "$HOME"/Library/Logs/DiagnosticReports/TheDarkMod*.ips; do
+      [[ -f "$crash" ]] && cp "$crash" "$root/smoke/"
+    done
+    break
   fi
   sleep 3
 done
