@@ -516,3 +516,16 @@
  
  #ifdef LOGBUILD
  		// Tels: This might need a lot of time, even when the logging is disabled, so make
+--- a/Q3E/src/main/jni/darkmod/framework/Session.cpp
++++ b/Q3E/src/main/jni/darkmod/framework/Session.cpp
+@@ -2537,6 +2537,10 @@
+ 		return;
+ 	}
+ 
++#ifdef TDM_IOS
++    extern void TDMServiceLoadingUI();
++    TDMServiceLoadingUI();
++#endif
+ 	static float StageWeights[PROGRESS_STAGE_COUNT]; // which factor of global progress bar each stage takes
+ 	static bool WeightInitialized = false;
+ 	if ( !WeightInitialized ) {

@@ -6,6 +6,7 @@
 extern UIView *TDMNewSurface(void);
 extern int TDMStartEngine(const char *path,int training);
 extern void TDMTrainingFrame(void);
+extern _Bool TDMInsideLoadingUI(void);
 extern void TDMEngineFrame(void);
 
 @interface TDMController : UIViewController <UIDocumentPickerDelegate>
@@ -101,6 +102,7 @@ extern void TDMEngineFrame(void);
     [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; _starting=NO;
 }
 - (void)frame:(CADisplayLink *)link {
+    if (TDMInsideLoadingUI()) return;
     UIApplicationState state=UIApplication.sharedApplication.applicationState;
 #if TARGET_OS_SIMULATOR
     static NSInteger previousState=-1;

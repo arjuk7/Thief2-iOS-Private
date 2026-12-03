@@ -93,8 +93,9 @@ extern "C" int TDMStartEngine(const char *path,int training) {
     Posix_EarlyInit();
     const char *args[]={"+set","fs_basepath",dataPath.c_str(),"+set","fs_savepath",dataPath.c_str(),
                         "+set","r_fullscreen","1","+set","r_multiSamples","0",
+                        "+set","s_noSound","1", // Headless simulator replay has no physical audio route.
                         "+set","fs_currentfm","training_mission","+map","training_mission"};
-    common->Init(int(sizeof(args)/sizeof(args[0])) - (training ? 0 : 5),args,nullptr);
+    common->Init(int(sizeof(args)/sizeof(args[0])) - (training ? 0 : 8),args,nullptr);
     Posix_LateInit();
     return common->IsInitialized();
 }

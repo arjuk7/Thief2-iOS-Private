@@ -49,6 +49,9 @@ if [[ "$action" == sample ]]; then
   # Keep a stack from the actual loading process even if a later stage times out.
   for i in {1..30}; do
     if [[ -e "$receipt" ]] || ! kill -0 "$pid" 2>/dev/null; then exit 0; fi
+    if (( i == 4 || i == 12 )); then
+      /usr/bin/sample "$pid" 2 20 -file "$root/smoke/startup-$i.txt" >/dev/null 2>&1 || true
+    fi
     sleep 3
   done
   /usr/bin/sample "$pid" 3 10 -file "$root/smoke/loading-stacks.txt" >/dev/null 2>&1 || true
@@ -66,6 +69,11 @@ for i in {1..180}; do
   fi
   if ! kill -0 "$pid" 2>/dev/null; then
     echo "Training app exited before writing its receipt"
+    xcrun simctl spawn "$device" log show --style compact --last 12m --predicate       'eventMessage CONTAINS[c] "org.arjuk7.thedarkmod.ios" OR process == "TheDarkMod"' > "$root/smoke/simulator.log" 2>&1 || true
+    reports="$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Logs/CrashReporter"
+    if [[ -d "$reports" ]]; then
+      find "$reports" -type f \( -name 'TheDarkMod*.ips' -o -name 'JetsamEvent*.ips' \) -exec cp {} "$root/smoke/" \;
+    fi
     for crash in "$HOME"/Library/Logs/DiagnosticReports/TheDarkMod*.ips; do
       [[ -f "$crash" ]] && cp "$crash" "$root/smoke/"
     done

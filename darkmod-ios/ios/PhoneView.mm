@@ -10,6 +10,21 @@
 #include "PhoneRuntime.h"
 #include "TouchInput.h"
 
+static bool servicingLoadingUI;
+extern "C" bool TDMInsideLoadingUI() { return servicingLoadingUI; }
+
+// Mission loading is synchronous in the engine. Give UIKit a turn while the progress
+// bar is displayed without allowing nested engine input or another simulation frame.
+void TDMServiceLoadingUI() {
+    static CFTimeInterval previous;
+    const CFTimeInterval now = CACurrentMediaTime();
+    if (servicingLoadingUI || now - previous < .05 || !NSThread.isMainThread) return;
+    previous = now;
+    servicingLoadingUI = true;
+    [CATransaction flush];
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, .002, false);
+    servicingLoadingUI = false;
+}
 static UIWindow *portWindow;
 static UIWindow *gameWindow() { return portWindow; }
 #import "phone_overlay.inl"
@@ -86,6 +101,7 @@ static void routeFinger(const SDL_Event &event) {
 + (Class)layerClass { return CAEAGLLayer.class; }
 - (void)didMoveToWindow { [super didMoveToWindow]; if (self.window) portWindow=self.window; }
 - (void)route:(NSSet<UITouch *> *)touches type:(Uint32)type {
+    if (servicingLoadingUI) return;
     CGRect bounds=self.bounds;
     if (CGRectIsEmpty(bounds)) return;
     g_width=g_clientWidth=MAX(1,int(bounds.size.width));
@@ -111,7 +127,11 @@ static EAGLContext *context;
 static GLuint drawableFbo,colorBuffer,depthBuffer;
 extern "C" UIView *TDMNewSurface() {
     surface=[TDMView new]; surface.multipleTouchEnabled=YES;
+#if TARGET_OS_SIMULATOR
+    surface.contentScaleFactor=1;
+#else
     surface.contentScaleFactor=UIScreen.mainScreen.scale;
+#endif
     CAEAGLLayer *layer=(CAEAGLLayer *)surface.layer; layer.opaque=YES;
     return surface;
 }
