@@ -69,7 +69,7 @@ int ThiefPhoneSetup(void) {
         fprintf(stderr, "[iphone data] root=%s; %s\n", game.fileSystemRepresentation,
             issue ? issue.UTF8String : "configuration and interface resources found");
         NSString *message = ready
-            ? @"Enhanced Lighting adds realtime lights and shadows without path tracing.\n\nIn a mission, drag left to walk and right to look. Hold Attack and drag to aim. Hold equipment for its wheel. Swipe the bottom-right arrows down to crouch or up to stand. Double-tap a top corner to lean."
+            ? @"Enhanced Lighting adds realtime lights and shadows without path tracing.\n\nIn a mission, drag left to walk and right to look. Hold Attack and drag to aim. Hold equipment for its wheel. Swipe anywhere in the lower-right rectangle. Down crouches and up stands. Double-tap a top corner to lean."
             : [NSString stringWithFormat:@"%@\n\nCopy the complete installed PC game into Thief2, including its res folder. cam.cfg, dark.cfg and miss8.mis belong directly inside Thief2. In LiveContainer, use this app's existing data folder. Then tap Check Again.", issue];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Thief II Metal" message:message preferredStyle:UIAlertControllerStyleAlert];
         __block int selection = -1;
