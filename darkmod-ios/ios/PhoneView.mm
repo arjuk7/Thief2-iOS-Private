@@ -59,6 +59,27 @@ void TDMRefreshControls() {
     if (!held) mantleSent=false;
 }
 extern "C" void TDMMenuTouch(float x,float y,bool down,bool moving);
+// A mission's "click to start" screen is a player overlay, separate from the session menu.
+static SDL_FingerID readyContact;
+static void routeFinger(const SDL_Event &event) {
+    const auto &touch = event.tfinger;
+    if (event.type == SDL_FINGERDOWN && TDMWaitingForPlayer()) {
+        if (!readyContact) {
+            readyContact = touch.fingerId;
+            TDMReadyButton(1);
+        }
+        return;
+    }
+    if (readyContact && touch.fingerId == readyContact) {
+        if (event.type == SDL_FINGERUP) {
+            TDMReadyButton(0);
+            readyContact = 0;
+        }
+        return;
+    }
+    if (!phoneTouchEvent(event))
+        TDMMenuTouch(touch.x, touch.y, event.type != SDL_FINGERUP, event.type == SDL_FINGERMOTION);
+}
 @interface TDMView : UIView
 @end
 @implementation TDMView
@@ -75,15 +96,14 @@ extern "C" void TDMMenuTouch(float x,float y,bool down,bool moving);
         event.tfinger.timestamp=phoneTicks();
         event.tfinger.fingerId=(SDL_FingerID)(uintptr_t)(__bridge void *)touch;
         event.tfinger.x=pos.x/bounds.size.width; event.tfinger.y=pos.y/bounds.size.height;
-        if (!phoneTouchEvent(event))
-            TDMMenuTouch(event.tfinger.x,event.tfinger.y,type!=SDL_FINGERUP,type==SDL_FINGERMOTION);
+        routeFinger(event);
     }
 }
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event { [self route:touches type:SDL_FINGERDOWN]; }
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event { [self route:touches type:SDL_FINGERMOTION]; }
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event { [self route:touches type:SDL_FINGERUP]; }
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
-    phoneTouchMode(false); TDMResetTouchInput(); TDMMenuTouch(0,0,false,false);
+    readyContact=0; phoneTouchMode(false); TDMResetTouchInput(); TDMMenuTouch(0,0,false,false);
 }
 @end
 static TDMView *surface;
@@ -148,6 +168,13 @@ extern "C" void TDMPresentSurface() {
 }
 
 #if TARGET_OS_SIMULATOR
+extern "C" void TDMReplayReadyTap(bool pressed) {
+    SDL_Event event={};
+    event.type=pressed ? SDL_FINGERDOWN : SDL_FINGERUP;
+    event.tfinger.fingerId=99; event.tfinger.timestamp=phoneTicks();
+    event.tfinger.x=.5f; event.tfinger.y=.5f;
+    routeFinger(event);
+}
 // Feed the same normalized finger events as UIView's touches, against the live overlay geometry.
 extern "C" void TDMReplayFinger(int role,int phase,float dx,float dy) {
     if (!phoneHUD || phoneHUD.hidden) return;
@@ -160,7 +187,7 @@ extern "C" void TDMReplayFinger(int role,int phase,float dx,float dy) {
     e.tfinger.fingerId=role+100;
     e.tfinger.timestamp=phoneTicks();
     e.tfinger.x=(p.x+dx)/w; e.tfinger.y=(p.y+dy)/h;
-    phoneTouchEvent(e);
+    routeFinger(e);
 }
 extern "C" int TDMActiveWheel() { return wheelRing; }
 extern "C" int TDMReadScene() {

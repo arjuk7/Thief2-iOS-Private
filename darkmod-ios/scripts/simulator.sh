@@ -26,6 +26,12 @@ subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeo
 PY
 xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
 guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
+save_engine_log() {
+  if [[ -f "$guest/Documents/DarkMod-last-launch.log" ]]; then
+    cp "$guest/Documents/DarkMod-last-launch.log" "$root/smoke/engine.log"
+  fi
+}
+trap save_engine_log EXIT
 mkdir -p "$guest/tmp"
 # The restored CI cache is a disposable local copy. Move it into the guest's source folder.
 mv "$PWD/tdm-ci-data" "$guest/tmp/training-import"

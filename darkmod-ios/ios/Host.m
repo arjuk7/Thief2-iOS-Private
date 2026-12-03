@@ -95,7 +95,7 @@ extern void TDMEngineFrame(void);
     _training = [NSProcessInfo.processInfo.arguments containsObject:@"--verify-import-training"];
 #endif
     if (!TDMStartEngine(root.fileSystemRepresentation,_training)) {
-        _starting=NO; [self chooseData:@"The engine could not start. Check the launch log in Documents."]; return;
+        _starting=NO; [self chooseData:@"The engine could not start. Open DarkMod-last-launch.log in this guest’s Documents folder."]; return;
     }
     _display=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; _starting=NO;

@@ -72,16 +72,13 @@ jobs:
           path: tdm-ci-data
           key: official-training-214-v1
           enableCrossOsArchive: true
-  simulator:
-    needs: training-data
+  simulator-build:
     runs-on: macos-15-intel
-    timeout-minutes: 65
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Boot iPhone 16 Pro Max
-        run: bash darkmod-ios/scripts/simulator.sh boot
       - name: Build for iPhone Simulator
         run: |
           root="$RUNNER_TEMP/tdm"
@@ -89,6 +86,28 @@ jobs:
           engine="$root/mobile/Q3E/src/main/jni/darkmod"
           cmake -S darkmod-ios -B "$root/sim" -G Ninja -DTDM_ENGINE="$engine" -DTDM_SHADER_PACK="$root/resources/z_tdm_ios.pk4" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
           cmake --build "$root/sim" --parallel 3 --target TheDarkMod
+          ditto -c -k --keepParent "$root/sim/TheDarkMod.app" "$root/SimulatorApp.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DarkMod-simulator-app
+          path: ${{ runner.temp }}/tdm/SimulatorApp.zip
+          if-no-files-found: error
+  simulator:
+    needs: [training-data, simulator-build]
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Boot iPhone 16 Pro Max
+        run: bash darkmod-ios/scripts/simulator.sh boot
+      - uses: actions/download-artifact@v4
+        with:
+          name: DarkMod-simulator-app
+          path: ${{ runner.temp }}/tdm
+      - name: Unpack the simulator app
+        run: ditto -x -k "$RUNNER_TEMP/tdm/SimulatorApp.zip" "$RUNNER_TEMP/tdm/sim"
       - uses: actions/cache/restore@v4
         with:
           path: tdm-ci-data
@@ -102,3 +121,30 @@ jobs:
         with:
           name: training-mission-evidence
           path: ${{ runner.temp }}/tdm/smoke
+  release:
+    needs: [iphone, simulator]
+    if: github.ref == 'refs/heads/darkmod/iphone'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DarkMod-iPhone
+          path: device
+      - uses: actions/download-artifact@v4
+        with:
+          name: training-mission-evidence
+          path: smoke
+      - name: Publish the checked device IPA and Training Mission evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          grep -qx 'result=pass' smoke/training-replay.txt
+          (cd device && sha256sum -c TheDarkMod-iPhone.ipa.sha256)
+          tag="darkmod-ios-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest=false \
+            --title "The Dark Mod 2.14 for iPhone (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Ad-hoc signed arm64 IPA for LiveContainer. Import the official 2.14 game folder on first launch. The attached results and screenshot are from the iPhone Simulator Training Mission test." \
+            device/TheDarkMod-iPhone.ipa device/TheDarkMod-iPhone.ipa.sha256 smoke/training-replay.txt smoke/training.png

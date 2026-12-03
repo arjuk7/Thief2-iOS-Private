@@ -5,6 +5,9 @@
 #include "sys/posix/posix_public.h"
 #include "PhoneRuntime.h"
 #include <string>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -54,6 +57,18 @@ void Sys_AdjustMouseMovement(float &,float &) {}
 unsigned char Sys_MapCharForKey(int key) { return key; }
 
 static std::string dataPath,missionPath;
+static FILE *launchLog;
+static std::mutex logMutex;
+extern "C" int TDMConsolePrint(const char *format,va_list args) {
+    std::lock_guard<std::mutex> lock(logMutex);
+    if (launchLog) {
+        va_list copy;
+        va_copy(copy,args);
+        vfprintf(launchLog,format,copy);
+        va_end(copy);
+    }
+    return vprintf(format,args);
+}
 const char *Sys_DefaultBasePath() { return dataPath.c_str(); }
 const char *Sys_DefaultSavePath() { return dataPath.c_str(); }
 const char *Sys_ModSavePath() { return missionPath.c_str(); }
@@ -69,6 +84,12 @@ extern "C" void TDMMenuTouch(float x,float y,bool down,bool moving) {
 extern "C" int TDMStartEngine(const char *path,int training) {
     dataPath=path; missionPath=dataPath+"/fms";
     if (chdir(path)!=0) return 0;
+    {
+        std::lock_guard<std::mutex> lock(logMutex);
+        if (launchLog) fclose(launchLog);
+        launchLog=fopen("../DarkMod-last-launch.log","w");
+        if (launchLog) setvbuf(launchLog,nullptr,_IOLBF,0);
+    }
     Posix_EarlyInit();
     const char *args[]={"+set","fs_basepath",dataPath.c_str(),"+set","fs_savepath",dataPath.c_str(),
                         "+set","r_fullscreen","1","+set","r_multiSamples","0",

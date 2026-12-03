@@ -8,6 +8,7 @@
 #include <cmath>
 extern "C" void TDMReplayFinger(int role,int phase,float x,float y);
 extern "C" int TDMActiveWheel();
+extern "C" void TDMReplayReadyTap(bool pressed);
 extern "C" int TDMRequestSceneSample();
 
 extern "C" void TDMTrainingFrame() {
@@ -16,7 +17,15 @@ extern "C" void TDMTrainingFrame() {
     static bool attack=false, crouch=false, stood=false, jumped=false, frob=false;
     static bool weaponWheel=false,itemWheel=false,leanLeft=false,leanRight=false;
     auto *p=gameLocal.GetLocalPlayer();
-    if (!p || !TDMMissionHasInput() || !strstr(session->GetCurrentMapName(),"training_mission") || frame>=180) return;
+    if (!p || !strstr(session->GetCurrentMapName(),"training_mission") || frame>=180) return;
+    static int waitingFrames=0;
+    static bool readyPressed=false;
+    if (readyPressed) { TDMReplayReadyTap(false); readyPressed=false; }
+    if (TDMWaitingForPlayer()) {
+        if (++waitingFrames % 30 == 1) { TDMReplayReadyTap(true); readyPressed=true; }
+        return;
+    }
+    if (!TDMMissionHasInput()) return;
     ++frame;
     auto origin=p->GetPhysics()->GetOrigin();
     if(frame==1) {start=origin; yaw=p->viewAngles.yaw; initialTick=gameLocal.framenum;}

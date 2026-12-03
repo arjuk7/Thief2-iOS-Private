@@ -25,8 +25,14 @@ void displayWheel() {
 }
 }
 
+int TDMWaitingForPlayer() {
+    auto *player = gameLocal.GetLocalPlayer();
+    return player && !gameLocal.framenum && !player->IsReady()
+        && session && !session->GetGui(idSession::gtActive);
+}
+void TDMReadyButton(int pressed) { TDMSetButton(UB_ATTACK, pressed); }
 int TDMMissionHasInput() {
-    return session && !session->GetGui(idSession::gtActive) && gameLocal.GetLocalPlayer();
+    return session && !session->GetGui(idSession::gtActive) && gameLocal.GetLocalPlayer() && !TDMWaitingForPlayer();
 }
 void TDMPhoneEscape(int down) {
     Posix_QueEvent(SE_KEY, K_ESCAPE, down, 0, nullptr);

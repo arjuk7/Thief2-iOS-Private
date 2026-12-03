@@ -444,3 +444,51 @@
  	collectedEvents.SetNum( 0 );
  #endif
  }
+--- a/Q3E/src/main/jni/darkmod/sys/posix/posix_main.cpp
++++ b/Q3E/src/main/jni/darkmod/sys/posix/posix_main.cpp
+@@ -30,6 +30,11 @@
+ #include <fcntl.h>
+ 
+ #include "posix_public.h"
++#ifdef TDM_IOS
++extern "C" int TDMConsolePrint(const char *, va_list);
++#else
++#define TDMConsolePrint vprintf
++#endif
+ 
+ #ifdef __ANDROID__ //karin: char is unsigned on arm
+ typedef int tty_char_t; // signed char, char is unsigned
+@@ -975,14 +980,14 @@
+ 
+ 	tty_Hide();
+ 	va_start( argptr, fmt );
+-	vprintf( fmt, argptr );
++	TDMConsolePrint( fmt, argptr );
+ 	va_end( argptr );
+ 	tty_Show();
+ }
+ 
+ void Sys_DebugVPrintf( const char *fmt, va_list arg ) {
+ 	tty_Hide();
+-	vprintf( fmt, arg );
++	TDMConsolePrint( fmt, arg );
+ 	tty_Show();
+ }
+ 
+@@ -991,14 +996,14 @@
+ 
+ 	tty_Hide();
+ 	va_start( argptr, msg );
+-	vprintf( msg, argptr );
++	TDMConsolePrint( msg, argptr );
+ 	va_end( argptr );
+ 	tty_Show();
+ }
+ 
+ void Sys_VPrintf(const char *msg, va_list arg) {
+ 	tty_Hide();
+-	vprintf(msg, arg);
++	TDMConsolePrint(msg, arg);
+ 	tty_Show();
+ }
+ 
