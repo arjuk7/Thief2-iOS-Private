@@ -85,7 +85,8 @@ extern void TDMEngineFrame(void);
     TDMEngineFrame();
 #if TARGET_OS_SIMULATOR
     if (_training) TDMTrainingFrame();
-#endif }
+#endif
+}
 @end
 @interface TDMAppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
