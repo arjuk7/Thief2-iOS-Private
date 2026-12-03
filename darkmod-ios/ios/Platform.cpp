@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+extern "C" void TDMReadBuffer(unsigned);
 extern "C" bool TDMDisplaySize(int *,int *);
 bool Sys_GetCurrentMonitorResolution(int &w,int &h) { return TDMDisplaySize(&w,&h); }
 extern "C" bool TDMCreateSurface(int *,int *);
@@ -35,6 +36,7 @@ bool GLimp_Init(glimpParms_t parms) {
     TDM_ES_PROC(TexStorage2D);
     TDM_ES_PROC(UniformBlockBinding);
 #undef TDM_ES_PROC
+    qglReadBuffer=TDMReadBuffer;
     return true;
 }
 bool GLimp_SetScreenParms(glimpParms_t parms) { return false; }

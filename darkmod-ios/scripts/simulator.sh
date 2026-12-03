@@ -26,9 +26,9 @@ subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeo
 PY
 xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
 guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
-mkdir -p "$guest/Documents"
-cp -cR "$PWD/tdm-ci-data" "$guest/Documents/darkmod" || { echo "Staging official data failed"; exit 1; }
-xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-training
+mkdir -p "$guest/tmp"
+cp -cR "$PWD/tdm-ci-data" "$guest/tmp/training-import" || { echo "Staging official data failed"; exit 1; }
+xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training
 receipt="$guest/Documents/darkmod/training-replay.txt"
 for i in {1..180}; do
   if [[ -e "$receipt" ]]; then

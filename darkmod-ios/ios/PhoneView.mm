@@ -126,6 +126,10 @@ extern "C" bool TDMCreateSurface(int *width,int *height) {
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) { TDMReleaseSurface(); return false; }
     return true;
 }
+extern "C" void TDMReadBuffer(unsigned mode) {
+    // EAGL presents a user framebuffer, whose front/back image is color attachment zero.
+    glReadBuffer(mode==GL_BACK || mode==GL_FRONT ? GL_COLOR_ATTACHMENT0 : mode);
+}
 extern "C" unsigned TDMDrawableFBO() { return drawableFbo; }
 extern "C" void TDMSetContext(bool active) { [EAGLContext setCurrentContext:active?context:nil]; }
 #if TARGET_OS_SIMULATOR

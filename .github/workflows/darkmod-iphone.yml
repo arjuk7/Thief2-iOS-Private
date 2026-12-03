@@ -47,6 +47,9 @@ jobs:
             ${{ runner.temp }}/tdm/compile.log
             ${{ runner.temp }}/tdm/resources/z_tdm_ios.pk4
   training-data:
+    concurrency:
+      group: darkmod-official-training-214
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:

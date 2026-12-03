@@ -33,7 +33,7 @@ assert hashlib.blake2s(content).hexdigest() == '660658cbd7385f3c943e5482513f70e0
 root = Path(sys.argv[1])
 members = {}
 for package, name, digest in re.findall(r'^\[File (.+?)\|\|(.+?)\]\ncontentsHash=(\w+)', content.decode(), re.M):
-    if package.startswith("tdm_") or package == "fms/training_mission/training_mission.pk4":
+    if (package.startswith("tdm_") and package.endswith(".pk4")) or package == "fms/training_mission/training_mission.pk4":
         members.setdefault(package, {})[name] = digest
 for package, expected in members.items():
     with ZipFile(root/package) as pack:

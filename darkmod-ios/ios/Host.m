@@ -21,7 +21,26 @@ extern void TDMEngineFrame(void);
 - (void)loadView { self.view=TDMNewSurface(); }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (!_display && !_starting && !self.presentedViewController) [self chooseData:nil];
+    if (_display || _starting || self.presentedViewController) return;
+#if TARGET_OS_SIMULATOR
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--verify-import-training"]) {
+        _starting=YES;
+        NSURL *source=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+            URLByAppendingPathComponent:@"training-import" isDirectory:YES];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            NSError *error=nil;
+            BOOL ok=TDMImportGameFolder(source,&error);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_starting=NO;
+                if (ok) { [self launch]; return; }
+                NSLog(@"Training data import failed: %@",error);
+                [self chooseData:error.localizedDescription ?: @"The Training Mission could not be imported."];
+            });
+        });
+        return;
+    }
+#endif
+    [self chooseData:nil];
 }
 - (void)chooseData:(NSString *)issue {
     NSError *error=nil;
@@ -73,7 +92,7 @@ extern void TDMEngineFrame(void);
         }
     }
 #if TARGET_OS_SIMULATOR
-    _training = [NSProcessInfo.processInfo.arguments containsObject:@"--verify-training"];
+    _training = [NSProcessInfo.processInfo.arguments containsObject:@"--verify-import-training"];
 #endif
     if (!TDMStartEngine(root.fileSystemRepresentation,_training)) {
         _starting=NO; [self chooseData:@"The engine could not start. Check the launch log in Documents."]; return;

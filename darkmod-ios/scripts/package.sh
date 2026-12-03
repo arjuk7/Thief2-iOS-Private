@@ -10,6 +10,15 @@ ditto "$app" "$stage/Payload/TheDarkMod.app"
 guest="$stage/Payload/TheDarkMod.app"
 exe="$guest/TheDarkMod"
 test "$(xcrun lipo -archs "$exe")" = arm64
+python3 - "$exe" <<'PYTHON'
+from pathlib import Path
+import sys
+binary = Path(sys.argv[1]).read_bytes()
+# Missions instantiate these through the entity registry, rather than C++ calls.
+for name in ['CTarget_AddObjectives', 'CTarget_ChangeLockState', 'idSecurityCamera', 'idTarget_EndLevel']:
+    if (name + '\0').encode() not in binary:
+        raise SystemExit(f'Mission entity missing from device executable: {name}')
+PYTHON
 xcrun vtool -show-build "$exe" | grep -Eq 'platform IOS$'
 test "$(plutil -extract CFBundleIdentifier raw "$guest/Info.plist")" = org.arjuk7.thedarkmod.ios
 unzip -tq "$guest/z_tdm_ios.pk4"
