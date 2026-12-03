@@ -1,0 +1,59 @@
+#include "precompiled.h"
+#include "renderer/tr_local.h"
+#include "framework/KeyInput.h"
+#include "framework/Session.h"
+#include "sys/posix/posix_public.h"
+#include "PhoneRuntime.h"
+#include <string>
+#include <unistd.h>
+
+extern "C" bool TDMCreateSurface(int *,int *);
+extern "C" void TDMReleaseSurface();
+extern "C" void TDMSetContext(bool);
+extern "C" void TDMPresentSurface();
+
+idCVar r_customMonitor("r_customMonitor","0",CVAR_RENDERER|CVAR_INTEGER,"iPhone display");
+bool GLimp_Init(glimpParms_t parms) {
+    if (!TDMCreateSurface(&glConfig.vidWidth,&glConfig.vidHeight)) return false;
+    glConfig.isFullscreen=true;
+    GLimp_LoadFunctions();
+    return true;
+}
+bool GLimp_SetScreenParms(glimpParms_t parms) { return false; }
+void GLimp_Shutdown() { TDMReleaseSurface(); }
+void GLimp_SwapBuffers() { TDMPresentSurface(); }
+void GLimp_ActivateContext() { TDMSetContext(true); }
+void GLimp_DeactivateContext() { TDMSetContext(false); }
+void GLimp_SetGamma(unsigned short[256],unsigned short[256],unsigned short[256]) {}
+void GLimp_RestoreGamma() {}
+void Posix_PollInput() { TDMRefreshControls(); }
+void Sys_InitInput() {}
+void Sys_ShutdownInput() {}
+void Sys_GrabMouseCursor(bool) {}
+void Sys_AdjustMouseMovement(float &,float &) {}
+unsigned char Sys_MapCharForKey(int key) { return key; }
+
+static std::string dataPath,missionPath;
+const char *Sys_DefaultBasePath() { return dataPath.c_str(); }
+const char *Sys_DefaultSavePath() { return dataPath.c_str(); }
+const char *Sys_ModSavePath() { return missionPath.c_str(); }
+
+extern "C" void TDMMenuTouch(float x,float y,bool down,bool moving) {
+    if (!session) return;
+    auto *gui=session->GetGui(idSession::gtActive);
+    if (!gui) return;
+    gui->SetCursor(x*640,y*480);
+    Posix_QueEvent(SE_MOUSE,0,0,0,nullptr);
+    if (!moving) Posix_QueEvent(SE_KEY,K_MOUSE1,down,0,nullptr);
+}
+extern "C" int TDMStartEngine(const char *path) {
+    dataPath=path; missionPath=dataPath+"/fms";
+    if (chdir(path)!=0) return 0;
+    Posix_EarlyInit();
+    const char *args[]={"+set","fs_basepath",dataPath.c_str(),"+set","fs_savepath",dataPath.c_str(),
+                        "+set","r_fullscreen","1","+set","r_multiSamples","0"};
+    common->Init(int(sizeof(args)/sizeof(args[0])),args,nullptr);
+    Posix_LateInit();
+    return common->IsInitialized();
+}
+extern "C" void TDMEngineFrame() { common->Frame(); }

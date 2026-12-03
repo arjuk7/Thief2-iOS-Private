@@ -16,15 +16,22 @@ jobs:
           persist-credentials: false
       - name: Prepare pinned mobile engine and iOS shaders
         run: bash darkmod-ios/scripts/prepare.sh "$RUNNER_TEMP/tdm"
-      - name: Compile engine and import code for arm64 iPhone
+      - name: Replay shared gestures and verify usercmd events
+        run: |
+          port=darkmod-ios
+          c++ -std=c++17 -I "$RUNNER_TEMP/tdm/mobile/Q3E/src/main/jni/deplibs/SDL2/include" metal-ios/device/tests/touch-controls.cpp -o "$RUNNER_TEMP/gesture-test"
+          "$RUNNER_TEMP/gesture-test"
+          c++ -std=c++17 -I "$port/ios" "$port/ios/TouchInput.cpp" "$port/tests/TouchInputTest.cpp" -o "$RUNNER_TEMP/input-test"
+          "$RUNNER_TEMP/input-test"
+      - name: Compile and link the iPhone app
         shell: bash
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/tdm"
           engine="$root/mobile/Q3E/src/main/jni/darkmod"
-          cmake -S darkmod-ios -B "$root/build" -G Ninja -DTDM_ENGINE="$engine" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
+          cmake -S darkmod-ios -B "$root/build" -G Ninja -DTDM_ENGINE="$engine" -DTDM_SHADER_PACK="$root/resources/z_tdm_ios.pk4" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
           cmake --build "$root/build" --target tdm-import
-          ninja -C "$root/build" -j3 -k8 tdm-engine 2>&1 | tee "$root/compile.log"
+          ninja -C "$root/build" -j3 -k12 TheDarkMod 2>&1 | tee "$root/compile.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -9,7 +9,8 @@ if [[ ! -d "$donor/.git" ]]; then
   git -C "$donor" init -q
   git -C "$donor" remote add origin https://github.com/glKarin/com.n0n3m4.diii4a.git
   git -C "$donor" sparse-checkout init --cone
-  git -C "$donor" sparse-checkout set Q3E/src/main/jni/darkmod Q3E/src/main/assets/pak/darkmod
+  git -C "$donor" sparse-checkout set Q3E/src/main/jni/darkmod Q3E/src/main/assets/pak/darkmod \
+    Q3E/src/main/jni/deplibs/{SDL2/include,libjpeg,libpng,libvorbis,libogg,pugixml,curl,minizip}
   git -C "$donor" fetch -q --filter=blob:none --depth=1 origin "$rev"
   git -C "$donor" checkout -q --detach FETCH_HEAD
 fi

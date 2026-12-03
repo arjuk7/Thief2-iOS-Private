@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(TheDarkModPhone LANGUAGES C CXX OBJC)
+project(TheDarkModPhone LANGUAGES C CXX OBJC OBJCXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
 set(TDM_ENGINE "" CACHE PATH "Prepared mobile The Dark Mod engine directory")
@@ -25,3 +25,20 @@ set_source_files_properties("${TDM_ENGINE}/game/gamesys/TypeInfo.cpp" PROPERTIES
 target_precompile_headers(tdm-engine PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<random$<ANGLE-R>>" "$<$<COMPILE_LANGUAGE:CXX>:${TDM_ENGINE}/idlib/precompiled.h>")
 add_library(tdm-import STATIC ios/GameData.m)
 target_compile_options(tdm-import PRIVATE -fobjc-arc)
+
+include(Dependencies.cmake)
+file(GLOB posix_sources "${TDM_ENGINE}/sys/posix/posix_*.cpp")
+target_sources(tdm-engine PRIVATE ${posix_sources}
+    "${TDM_ENGINE}/sys/sys_cpu.cpp" "${TDM_ENGINE}/sys/sys_local.cpp" "${TDM_ENGINE}/sys/sys_padinput.cpp"
+    ios/Platform.cpp)
+
+set(THIEF_LAYOUT "${CMAKE_CURRENT_SOURCE_DIR}/../metal-ios/device")
+set(TDM_SHADER_PACK "" CACHE FILEPATH "Generated z_tdm_ios.pk4")
+file(GLOB glyphs "${THIEF_LAYOUT}/glyphs/*.png")
+set_source_files_properties(${glyphs} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/glyphs)
+set_source_files_properties("${TDM_SHADER_PACK}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+add_executable(TheDarkMod MACOSX_BUNDLE ios/Host.m ios/PhoneView.mm ${glyphs} "${TDM_SHADER_PACK}")
+target_compile_options(TheDarkMod PRIVATE -fobjc-arc)
+target_include_directories(TheDarkMod PRIVATE "${THIEF_LAYOUT}" "${deps}/SDL2/include")
+target_link_libraries(TheDarkMod PRIVATE tdm-engine tdm-import "-framework Foundation" "-framework UIKit" "-framework QuartzCore" "-framework UniformTypeIdentifiers")
+set_target_properties(TheDarkMod PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist")

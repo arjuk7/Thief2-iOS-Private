@@ -204,3 +204,62 @@
      result = (void*)droidGetProcAddress(namez);
  #else
      if(libGL == NULL) return NULL;
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/FrameBuffer.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/FrameBuffer.cpp
+@@ -13,6 +13,9 @@
+ 
+ ******************************************************************************/
+ #include "precompiled.h"
++#ifdef TDM_IOS
++extern "C" unsigned TDMDrawableFBO();
++#endif
+ #pragma hdrstop
+ 
+ #include "renderer/tr_local.h"
+@@ -57,7 +60,10 @@
+ 		return;
+ 	}
+ 
+-	qglDeleteFramebuffers(1, &fbo);
++#ifdef TDM_IOS
++    if (fbo != TDMDrawableFBO())
++#endif
++        qglDeleteFramebuffers(1, &fbo);
+ 	fbo = 0;
+ 	for( int i = 0; i < MAX_COLOR_ATTACHMENTS; ++i ) {
+ 		if( colorRenderBuffers[i] != 0 ) {
+@@ -230,7 +236,11 @@
+ 
+ void FrameBuffer::CreateDefaultFrameBuffer(FrameBuffer *fbo) {
+ 	// this doesn't actually create a new framebuffer object, but creates a class that represents the "default" (0) framebuffer
+-	fbo->fbo = 0;
++#ifdef TDM_IOS
++    fbo->fbo = TDMDrawableFBO();
++#else
++    fbo->fbo = 0;
++#endif
+ 	fbo->width = glConfig.vidWidth;
+ 	fbo->height = glConfig.vidHeight;
+ 	fbo->msaa = 0;
+--- a/Q3E/src/main/jni/darkmod/renderer/resources/CinematicFFMpeg.h
++++ b/Q3E/src/main/jni/darkmod/renderer/resources/CinematicFFMpeg.h
+@@ -17,7 +17,7 @@
+ 
+ #include "renderer/resources/Cinematic.h"
+ 
+-#ifdef __ANDROID__ //karin: without ffmpeg
++#if defined(__ANDROID__) || defined(TDM_IOS) // use the mobile cinematic decoder
+ #include "CinematicID.h"
+ class idCinematicFFMpeg : public idCinematicLocal
+ {
+--- a/Q3E/src/main/jni/darkmod/renderer/resources/CinematicFFMpeg.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/resources/CinematicFFMpeg.cpp
+@@ -22,7 +22,7 @@
+ #include "renderer/resources/Image.h"
+ #include "renderer/tr_local.h"
+ 
+-#if !defined(__ANDROID__) //karin: without ffmpeg
++#if !defined(__ANDROID__) && !defined(TDM_IOS)
+ 
+ //note: equals PRIMARYFREQ from sound headers
+ #define FREQ44K 44100
