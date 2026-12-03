@@ -152,6 +152,12 @@ extern "C" bool TDMDisplaySize(int *width,int *height) {
 extern "C" bool TDMCreateSurface(int *width,int *height) {
     if (!surface.window) return false;
     TDMReleaseSurface();
+#if TARGET_OS_SIMULATOR
+    // The hosted Intel simulator rasterizes fragment shaders on the CPU. Keep
+    // UIKit and all gesture bounds at the native point size while testing the scene.
+    surface.contentScaleFactor = 256.0 / MAX(1.0, MAX(surface.bounds.size.width, surface.bounds.size.height));
+    surface.layer.contentsScale = surface.contentScaleFactor;
+#endif
     context=[[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
     if (!context || ![EAGLContext setCurrentContext:context]) return false;
     glGenFramebuffers(1,&drawableFbo); glBindFramebuffer(GL_FRAMEBUFFER,drawableFbo);
@@ -159,6 +165,9 @@ extern "C" bool TDMCreateSurface(int *width,int *height) {
     if (![context renderbufferStorage:GL_RENDERBUFFER fromDrawable:(CAEAGLLayer *)surface.layer]) { TDMReleaseSurface(); return false; }
     glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_WIDTH,width);
     glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_HEIGHT,height);
+#if TARGET_OS_SIMULATOR
+    NSLog(@"Training drawable %d x %d", *width, *height);
+#endif
     glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,colorBuffer);
     glGenRenderbuffers(1,&depthBuffer); glBindRenderbuffer(GL_RENDERBUFFER,depthBuffer);
     glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH24_STENCIL8,*width,*height);

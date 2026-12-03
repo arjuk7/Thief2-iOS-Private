@@ -59,7 +59,7 @@ if [[ "$action" == sample ]]; then
   exit
 fi
 [[ "$action" == verify ]]
-for i in {1..180}; do
+for i in {1..360}; do
   if [[ -e "$receipt" ]]; then
     cp "$receipt" "$root/smoke/"
     cat "$receipt"

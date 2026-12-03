@@ -17,6 +17,10 @@ extern "C" void TDMTrainingFrame() {
     static bool attack=false, crouch=false, stood=false, jumped=false, frob=false;
     static bool weaponWheel=false,itemWheel=false,leanLeft=false,leanRight=false;
     auto *p=gameLocal.GetLocalPlayer();
+    static int callbacks=0;
+    if (++callbacks==1 || callbacks%20==0)
+        common->Printf("Training replay callback %d, control frame %d, map %s, player %d, ready %d, input %d\n",
+            callbacks,frame,session->GetCurrentMapName(),p!=nullptr,p && p->IsReady(),TDMMissionHasInput());
     if (!p || !strstr(session->GetCurrentMapName(),"training_mission") || frame>=180) return;
     static int waitingFrames=0;
     static bool readyPressed=false;
