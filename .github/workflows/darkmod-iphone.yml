@@ -32,6 +32,13 @@ jobs:
           cmake -S darkmod-ios -B "$root/build" -G Ninja -DTDM_ENGINE="$engine" -DTDM_SHADER_PACK="$root/resources/z_tdm_ios.pk4" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
           cmake --build "$root/build" --target tdm-import
           ninja -C "$root/build" -j3 -k12 TheDarkMod 2>&1 | tee "$root/compile.log"
+      - name: Package and verify the arm64 device IPA
+        run: bash darkmod-ios/scripts/package.sh "$RUNNER_TEMP/tdm/build/TheDarkMod.app" "$RUNNER_TEMP/tdm/device"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DarkMod-iPhone
+          path: ${{ runner.temp }}/tdm/device
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

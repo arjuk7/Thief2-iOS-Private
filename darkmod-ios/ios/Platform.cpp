@@ -5,6 +5,7 @@
 #include "sys/posix/posix_public.h"
 #include "PhoneRuntime.h"
 #include <string>
+#include <dlfcn.h>
 #include <unistd.h>
 
 extern "C" bool TDMCreateSurface(int *,int *);
@@ -17,6 +18,21 @@ bool GLimp_Init(glimpParms_t parms) {
     if (!TDMCreateSurface(&glConfig.vidWidth,&glConfig.vidHeight)) return false;
     glConfig.isFullscreen=true;
     GLimp_LoadFunctions();
+    // The desktop GL loader assigns these to later desktop versions. They are core in ES 3.0.
+#define TDM_ES_PROC(name) do { \
+        qgl##name = reinterpret_cast<decltype(qgl##name)>(dlsym(RTLD_DEFAULT, "gl" #name)); \
+        if (!qgl##name) common->FatalError("OpenGLES is missing gl%s", #name); \
+    } while (false)
+    TDM_ES_PROC(ClearDepthf);
+    TDM_ES_PROC(ClientWaitSync);
+    TDM_ES_PROC(DeleteSync);
+    TDM_ES_PROC(DepthRangef);
+    TDM_ES_PROC(DrawElementsInstanced);
+    TDM_ES_PROC(FenceSync);
+    TDM_ES_PROC(GetUniformBlockIndex);
+    TDM_ES_PROC(TexStorage2D);
+    TDM_ES_PROC(UniformBlockBinding);
+#undef TDM_ES_PROC
     return true;
 }
 bool GLimp_SetScreenParms(glimpParms_t parms) { return false; }

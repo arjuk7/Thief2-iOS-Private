@@ -263,3 +263,119 @@
  
  //note: equals PRIMARYFREQ from sound headers
  #define FREQ44K 44100
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/VertexArrayState.h
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/VertexArrayState.h
+@@ -59,7 +59,7 @@
+ 	void SetVertexFormat(VertexFormat format);
+ 
+ 	// same as calling SetVertexFormat + BindVertexBuffer
+-	void BindVertexBufferAndSetVertexFormat(unsigned vbo, VertexFormat format);
++	void BindVertexBufferAndSetVertexFormat(unsigned vbo, VertexFormat format, size_t offset = 0);
+ 
+ 	// override some attribute value with given value (thus don't read attribute from buffer)
+ 	// note: overrides are global state, they persist after vertex format of vertex buffer bind is changed
+@@ -80,6 +80,7 @@
+ 	VertexFormat vertexFormat;
+ 	bool overriden[Attributes::Count];
+ 
++	size_t bufferOffset = 0;
+ 	unsigned vao;
+ 	unsigned vbo;
+ 
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/VertexArrayState.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/VertexArrayState.cpp
+@@ -64,7 +64,7 @@
+ 		return;		// API calls below generate errors otherwise
+ 
+ 	if (vertexFormat == VF_REGULAR) {
+-		auto *null = (idDrawVert*)(size_t)0;
++		auto *null = (idDrawVert*)bufferOffset;
+ 		qglVertexAttribPointer(Attributes::Position, 3, GL_FLOAT, false, sizeof(*null), null->xyz.ToFloatPtr());
+ 		qglVertexAttribPointer(Attributes::Normal, 3, GL_FLOAT, false, sizeof(*null), null->normal.ToFloatPtr());
+ 		qglVertexAttribPointer(Attributes::Color, 4, GL_UNSIGNED_BYTE, true, sizeof(*null), &null->color[0]);
+@@ -72,10 +72,10 @@
+ 		qglVertexAttribPointer(Attributes::Tangent, 3, GL_FLOAT, false, sizeof(*null), null->tangents[0].ToFloatPtr());
+ 		qglVertexAttribPointer(Attributes::Bitangent, 3, GL_FLOAT, false, sizeof(*null), null->tangents[1].ToFloatPtr());
+ 	} else if (vertexFormat == VF_SHADOW) {
+-		auto *null = (shadowCache_t*)(size_t)0;
++		auto *null = (shadowCache_t*)bufferOffset;
+ 		qglVertexAttribPointer(Attributes::Position, 4, GL_FLOAT, false, sizeof(*null), null->xyz.ToFloatPtr());
+ 	} else if (vertexFormat == VF_IMMEDIATE) {
+-		auto *null = (ImmediateRendering::VertexData*)(size_t)0;
++		auto *null = (ImmediateRendering::VertexData*)bufferOffset;
+ 		qglVertexAttribPointer(Attributes::Position, 4, GL_FLOAT, GL_FALSE, sizeof(*null), null->vertex.ToFloatPtr());
+ 		qglVertexAttribPointer(Attributes::Color, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(*null), &null->color[0]);
+ 		qglVertexAttribPointer(Attributes::TexCoord, 2, GL_FLOAT, GL_FALSE, sizeof(*null), null->texCoord.ToFloatPtr());
+@@ -124,7 +124,9 @@
+ 	return true;
+ }
+ void VertexArrayState::BindVertexBuffer(unsigned vbo) {
+-	if (BindVertexBuffer_(vbo))
++	bool changed = BindVertexBuffer_(vbo) || bufferOffset != 0;
++	bufferOffset = 0;
++	if (changed)
+ 		UpdateVertexBuffer();
+ }
+ 
+@@ -143,8 +145,9 @@
+ 		UpdateVertexBuffer();
+ }
+ 
+-void VertexArrayState::BindVertexBufferAndSetVertexFormat(unsigned vbo, VertexFormat format) {
+-	bool changed = false;
++void VertexArrayState::BindVertexBufferAndSetVertexFormat(unsigned vbo, VertexFormat format, size_t offset) {
++	bool changed = (bufferOffset != offset);
++	bufferOffset = offset;
+ 	changed |= BindVertexBuffer_(vbo);
+ 	changed |= SetVertexFormat_(format);
+ 	if (changed)
+--- a/Q3E/src/main/jni/darkmod/renderer/VertexCache.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/VertexCache.cpp
+@@ -87,6 +87,14 @@
+ 		}
+ 	}
+ 
++#ifdef TDM_IOS
++    // GLES 3.0 index values are relative to each attribute pointer.
++    assert(attrib == ATTRIB_REGULAR || attrib == ATTRIB_SHADOW);
++    vaState.BindVertexBufferAndSetVertexFormat(vbo, attrib == ATTRIB_SHADOW ? VF_SHADOW : VF_REGULAR,
++                                               vbo ? handle.offset : 0);
++    basePointer = -1;
++    return;
++#endif
+ 	if ( attrib == ATTRIB_REGULAR ) {
+ 		vaState.BindVertexBufferAndSetVertexFormat( vbo, VF_REGULAR );
+ 		assert( handle.offset % sizeof( idDrawVert ) == 0 );
+--- a/Q3E/src/main/jni/deplibs/curl/CMakeLists.txt
++++ b/Q3E/src/main/jni/deplibs/curl/CMakeLists.txt
+@@ -478,11 +478,14 @@
+   if(NOT COREFOUNDATION_FRAMEWORK)
+       message(FATAL_ERROR "CoreFoundation framework not found")
+   endif()
+-  if(NOT CORESERVICES_FRAMEWORK)
++  if(NOT IOS AND NOT CORESERVICES_FRAMEWORK)
+       message(FATAL_ERROR "CoreServices framework not found")
+   endif()
+ 
+-  list(APPEND CURL_LIBS "-framework CoreFoundation -framework CoreServices")
++  list(APPEND CURL_LIBS "-framework CoreFoundation")
++  if(NOT IOS)
++    list(APPEND CURL_LIBS "-framework CoreServices")
++  endif()
+ endif()
+ 
+ if(CURL_USE_OPENSSL)
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/FrameBufferManager.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/FrameBufferManager.cpp
+@@ -390,7 +390,11 @@
+ 		}
+ 		qglBindBuffer( GL_PIXEL_PACK_BUFFER, pbo );
+ 
++		#ifdef TDM_IOS
++		byte *ptr = static_cast<byte *>(qglMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, pboSize, GL_MAP_READ_BIT));
++#else
+ 		byte *ptr = reinterpret_cast< byte * >( qglMapBuffer( GL_PIXEL_PACK_BUFFER, GL_READ_ONLY ) );
++#endif
+ 
+ 		// #4395 moved to initializer
+ 		if ( ptr ) {

@@ -30,7 +30,7 @@ include(Dependencies.cmake)
 file(GLOB posix_sources "${TDM_ENGINE}/sys/posix/posix_*.cpp")
 target_sources(tdm-engine PRIVATE ${posix_sources}
     "${TDM_ENGINE}/sys/sys_cpu.cpp" "${TDM_ENGINE}/sys/sys_local.cpp" "${TDM_ENGINE}/sys/sys_padinput.cpp"
-    ios/Platform.cpp)
+    ios/Platform.cpp ios/Darwin.cpp)
 
 set(THIEF_LAYOUT "${CMAKE_CURRENT_SOURCE_DIR}/../metal-ios/device")
 set(TDM_SHADER_PACK "" CACHE FILEPATH "Generated z_tdm_ios.pk4")

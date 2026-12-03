@@ -90,3 +90,9 @@ extern void TDMEngineFrame(void);
 int main(int argc,char **argv) {
     @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(TDMAppDelegate.class)); }
 }
+void TDMOpenURL(const char *raw) {
+    if (!raw) return;
+    NSURL *url=[NSURL URLWithString:[NSString stringWithUTF8String:raw]];
+    if (!([url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"])) return;
+    dispatch_async(dispatch_get_main_queue(),^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; });
+}
