@@ -4,7 +4,8 @@
 #import "GameData.h"
 
 extern UIView *TDMNewSurface(void);
-extern int TDMStartEngine(const char *path);
+extern int TDMStartEngine(const char *path,int training);
+extern void TDMTrainingFrame(void);
 extern void TDMEngineFrame(void);
 
 @interface TDMController : UIViewController <UIDocumentPickerDelegate>
@@ -12,6 +13,7 @@ extern void TDMEngineFrame(void);
 @implementation TDMController {
     CADisplayLink *_display;
     BOOL _starting;
+    BOOL _training;
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
@@ -70,13 +72,20 @@ extern void TDMEngineFrame(void);
             _starting=NO; [self chooseData:error.localizedDescription]; return;
         }
     }
-    if (!TDMStartEngine(root.fileSystemRepresentation)) {
+#if TARGET_OS_SIMULATOR
+    _training = [NSProcessInfo.processInfo.arguments containsObject:@"--verify-training"];
+#endif
+    if (!TDMStartEngine(root.fileSystemRepresentation,_training)) {
         _starting=NO; [self chooseData:@"The engine could not start. Check the launch log in Documents."]; return;
     }
     _display=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; _starting=NO;
 }
-- (void)frame:(CADisplayLink *)link { if (UIApplication.sharedApplication.applicationState==UIApplicationStateActive) TDMEngineFrame(); }
+- (void)frame:(CADisplayLink *)link { if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+    TDMEngineFrame();
+#if TARGET_OS_SIMULATOR
+    if (_training) TDMTrainingFrame();
+#endif }
 @end
 @interface TDMAppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;

@@ -103,6 +103,12 @@ extern "C" void TDMReleaseSurface() {
     colorBuffer=depthBuffer=drawableFbo=0;
     [EAGLContext setCurrentContext:nil]; context=nil;
 }
+extern "C" bool TDMDisplaySize(int *width,int *height) {
+    CGRect bounds=surface.bounds;
+    *width=int(CGRectGetWidth(bounds)*surface.contentScaleFactor);
+    *height=int(CGRectGetHeight(bounds)*surface.contentScaleFactor);
+    return *width>0 && *height>0;
+}
 extern "C" bool TDMCreateSurface(int *width,int *height) {
     if (!surface.window) return false;
     TDMReleaseSurface();
@@ -122,8 +128,53 @@ extern "C" bool TDMCreateSurface(int *width,int *height) {
 }
 extern "C" unsigned TDMDrawableFBO() { return drawableFbo; }
 extern "C" void TDMSetContext(bool active) { [EAGLContext setCurrentContext:active?context:nil]; }
+#if TARGET_OS_SIMULATOR
+static int sampledColors=-1;
+static bool needsSceneSample;
+extern "C" int TDMReadScene();
+extern "C" int TDMRequestSceneSample() { needsSceneSample=true; return sampledColors; }
+#endif
 extern "C" void TDMPresentSurface() {
     if (!context) return;
+#if TARGET_OS_SIMULATOR
+    if (needsSceneSample) { sampledColors=TDMReadScene(); needsSceneSample=false; }
+#endif
     glBindRenderbuffer(GL_RENDERBUFFER,colorBuffer);
     [context presentRenderbuffer:GL_RENDERBUFFER];
 }
+
+#if TARGET_OS_SIMULATOR
+// Feed the same normalized finger events as UIView's touches, against the live overlay geometry.
+extern "C" void TDMReplayFinger(int role,int phase,float dx,float dy) {
+    if (!phoneHUD || phoneHUD.hidden) return;
+    CGFloat w=phoneHUD.bounds.size.width,h=phoneHUD.bounds.size.height;
+    CGPoint p=role==kPhoneMove ? CGPointMake(w*.25,h*.60) :
+              role==kPhoneLook ? CGPointMake(w*.6,h*.39) :
+              CGPointMake(CGRectGetMidX(touchBoxes[role]),CGRectGetMidY(touchBoxes[role]));
+    SDL_Event e={};
+    e.type=phase==0?SDL_FINGERDOWN:phase==1?SDL_FINGERMOTION:SDL_FINGERUP;
+    e.tfinger.fingerId=role+100;
+    e.tfinger.timestamp=phoneTicks();
+    e.tfinger.x=(p.x+dx)/w; e.tfinger.y=(p.y+dy)/h;
+    phoneTouchEvent(e);
+}
+extern "C" int TDMActiveWheel() { return wheelRing; }
+extern "C" int TDMReadScene() {
+    GLint read=0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,drawableFbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    int samples=0, varied=0;
+    unsigned char first[4]{}, pixel[4]{};
+    GLint oldPack=0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&oldPack); glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
+    for(int y=1;y<=5;y++) for(int x=1;x<=7;x++) {
+        glReadPixels(int(CGRectGetWidth(surface.bounds)*surface.contentScaleFactor*x/8),
+                     int(CGRectGetHeight(surface.bounds)*surface.contentScaleFactor*y/6),1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+        if (samples++==0) memcpy(first,pixel,4);
+        if (abs(int(pixel[0])-first[0])+abs(int(pixel[1])-first[1])+abs(int(pixel[2])-first[2])>12) ++varied;
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,oldPack); glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    return varied;
+}
+#endif

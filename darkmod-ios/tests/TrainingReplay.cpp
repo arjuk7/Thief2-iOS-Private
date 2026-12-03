@@ -1,0 +1,63 @@
+#include <TargetConditionals.h>
+#if TARGET_OS_SIMULATOR
+#include "precompiled.h"
+#include "framework/Session.h"
+#include "PhoneControls.h"
+#include "PhoneRuntime.h"
+#include <cstdio>
+#include <cmath>
+extern "C" void TDMReplayFinger(int role,int phase,float x,float y);
+extern "C" int TDMActiveWheel();
+extern "C" int TDMRequestSceneSample();
+
+extern "C" void TDMTrainingFrame() {
+    static int frame=0, initialTick=0, colors=0;
+    static idVec3 start; static float yaw, travel=0, turn=0;
+    static bool attack=false, crouch=false, stood=false, jumped=false, frob=false;
+    static bool weaponWheel=false,itemWheel=false,leanLeft=false,leanRight=false;
+    auto *p=gameLocal.GetLocalPlayer();
+    if (!p || !TDMMissionHasInput() || !strstr(session->GetCurrentMapName(),"training_mission") || frame>=180) return;
+    ++frame;
+    auto origin=p->GetPhysics()->GetOrigin();
+    if(frame==1) {start=origin; yaw=p->viewAngles.yaw; initialTick=gameLocal.framenum;}
+    if(frame<=68) {
+        idVec3 delta=origin-start;delta.z=0;
+        travel=std::max(travel,delta.Length());turn=std::max(turn,fabsf(idMath::AngleNormalize180(p->viewAngles.yaw-yaw)));
+    }
+    if(frame>=18&&frame<=40) attack |= (p->usercmd.buttons & BUTTON_ATTACK)!=0;
+    if(frame>=50&&frame<=68) crouch |= p->GetPlayerPhysics()->IsCrouching();
+    if(frame>=72&&frame<=90) stood |= crouch && !p->GetPlayerPhysics()->IsCrouching();
+    if(frame>=95&&frame<=108) jumped |= p->usercmd.upmove>0;
+    if(frame>=90&&frame<=103) frob |= p->usercmd.impulse==IMPULSE_FROB;
+    if(frame>=151&&frame<=157) leanLeft |= p->usercmd.impulse==IMPULSE_LEAN_LEFT;
+    if(frame>=168&&frame<=176) leanRight |= p->usercmd.impulse==IMPULSE_LEAN_RIGHT;
+    if(frame==110||frame==120||frame==130) colors=std::max(colors,TDMRequestSceneSample());
+    auto finger=[](int role,int phase,float dx=0,float dy=0){TDMReplayFinger(role,phase,dx,dy);};
+    switch(frame) {
+    case 8: finger(kPhoneMove,0); finger(kPhoneMove,1,0,-75); break;
+    case 18: finger(kPhoneAttack,0); finger(kPhoneAttack,1,35,2); break;
+    case 32: finger(kPhoneAttack,2,35,2); finger(kPhoneMove,2,0,-75); break;
+    case 36: finger(kPhoneLook,0); finger(kPhoneLook,1,-22,5); finger(kPhoneLook,2,-22,5); break;
+    case 50: finger(kPhoneStance,0); finger(kPhoneStance,1,0,22); finger(kPhoneStance,2,0,22); break;
+    case 70: finger(kPhoneStance,0); finger(kPhoneStance,1,0,-22); finger(kPhoneStance,2,0,-22); break;
+    case 90: finger(kPhoneInteract,0); break;
+    case 94: finger(kPhoneInteract,2); finger(kPhoneJump,0); break;
+    case 109: finger(kPhoneJump,2); break;
+    case 116: finger(kPhoneWeapon,0); finger(kPhoneWeapon,1,24,-22); weaponWheel=TDMActiveWheel()==0; break;
+    case 120: finger(kPhoneWeapon,2,24,-22); break;
+    case 125: finger(kPhoneItem,0); finger(kPhoneItem,1,28,0); itemWheel=TDMActiveWheel()==1; break;
+    case 129: finger(kPhoneItem,2,28,0); break;
+    case 150: finger(kPhoneLeanLeft,0); finger(kPhoneLeanLeft,2); finger(kPhoneLeanLeft,0); finger(kPhoneLeanLeft,2); break;
+    case 167: finger(kPhoneLeanRight,0); finger(kPhoneLeanRight,2); finger(kPhoneLeanRight,0); finger(kPhoneLeanRight,2); break;
+    case 180: {
+        int ticks=gameLocal.framenum-initialTick;
+        bool pass=travel>1 && turn>1 && attack && crouch && stood && jumped && frob &&
+                  weaponWheel && itemWheel && leanLeft && leanRight && ticks>60 && colors>3;
+        FILE *f=fopen("training-replay.tmp","w"); if (!f) return;
+        fprintf(f,"map=%s\ngame_ticks=%d\nscene_colored_samples=%d\ntravel=%.2f\nturn=%.2f\nattack=%d\ncrouched=%d\nstood=%d\njump=%d\nfrob=%d\nweapon_wheel=%d\nitem_wheel=%d\nlean_left=%d\nlean_right=%d\nresult=%s\n",
+            session->GetCurrentMapName(),ticks,colors,travel,turn,attack,crouch,stood,jumped,frob,weaponWheel,itemWheel,leanLeft,leanRight,pass?"pass":"fail");
+        fclose(f);rename("training-replay.tmp","training-replay.txt");break;
+    }
+    }
+}
+#endif

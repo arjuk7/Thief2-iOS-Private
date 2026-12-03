@@ -8,6 +8,8 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+extern "C" bool TDMDisplaySize(int *,int *);
+bool Sys_GetCurrentMonitorResolution(int &w,int &h) { return TDMDisplaySize(&w,&h); }
 extern "C" bool TDMCreateSurface(int *,int *);
 extern "C" void TDMReleaseSurface();
 extern "C" void TDMSetContext(bool);
@@ -42,7 +44,7 @@ void GLimp_ActivateContext() { TDMSetContext(true); }
 void GLimp_DeactivateContext() { TDMSetContext(false); }
 void GLimp_SetGamma(unsigned short[256],unsigned short[256],unsigned short[256]) {}
 void GLimp_RestoreGamma() {}
-void Posix_PollInput() { TDMRefreshControls(); }
+void Posix_PollInput() {}  // UIKit delivers events on the main thread.
 void Sys_InitInput() {}
 void Sys_ShutdownInput() {}
 void Sys_GrabMouseCursor(bool) {}
@@ -62,14 +64,15 @@ extern "C" void TDMMenuTouch(float x,float y,bool down,bool moving) {
     Posix_QueEvent(SE_MOUSE,0,0,0,nullptr);
     if (!moving) Posix_QueEvent(SE_KEY,K_MOUSE1,down,0,nullptr);
 }
-extern "C" int TDMStartEngine(const char *path) {
+extern "C" int TDMStartEngine(const char *path,int training) {
     dataPath=path; missionPath=dataPath+"/fms";
     if (chdir(path)!=0) return 0;
     Posix_EarlyInit();
     const char *args[]={"+set","fs_basepath",dataPath.c_str(),"+set","fs_savepath",dataPath.c_str(),
-                        "+set","r_fullscreen","1","+set","r_multiSamples","0"};
-    common->Init(int(sizeof(args)/sizeof(args[0])),args,nullptr);
+                        "+set","r_fullscreen","1","+set","r_multiSamples","0",
+                        "+set","fs_currentfm","training_mission","+map","training_mission"};
+    common->Init(int(sizeof(args)/sizeof(args[0])) - (training ? 0 : 5),args,nullptr);
     Posix_LateInit();
     return common->IsInitialized();
 }
-extern "C" void TDMEngineFrame() { common->Frame(); }
+extern "C" void TDMEngineFrame() { TDMRefreshControls(); common->Frame(); }

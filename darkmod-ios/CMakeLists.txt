@@ -30,6 +30,7 @@ include(Dependencies.cmake)
 file(GLOB posix_sources "${TDM_ENGINE}/sys/posix/posix_*.cpp")
 target_sources(tdm-engine PRIVATE ${posix_sources}
     "${TDM_ENGINE}/sys/sys_cpu.cpp" "${TDM_ENGINE}/sys/sys_local.cpp" "${TDM_ENGINE}/sys/sys_padinput.cpp"
+    "${TDM_ENGINE}/sys/renderdoc/RenderDoc.cpp" "${TDM_ENGINE}/tests/TestRun.cpp"
     ios/Platform.cpp ios/Darwin.cpp)
 
 set(THIEF_LAYOUT "${CMAKE_CURRENT_SOURCE_DIR}/../metal-ios/device")
@@ -40,5 +41,12 @@ set_source_files_properties("${TDM_SHADER_PACK}" PROPERTIES MACOSX_PACKAGE_LOCAT
 add_executable(TheDarkMod MACOSX_BUNDLE ios/Host.m ios/PhoneView.mm ${glyphs} "${TDM_SHADER_PACK}")
 target_compile_options(TheDarkMod PRIVATE -fobjc-arc)
 target_include_directories(TheDarkMod PRIVATE "${THIEF_LAYOUT}" "${deps}/SDL2/include")
-target_link_libraries(TheDarkMod PRIVATE tdm-engine tdm-import "-framework Foundation" "-framework UIKit" "-framework QuartzCore" "-framework UniformTypeIdentifiers")
+target_link_libraries(TheDarkMod PRIVATE tdm-engine tdm-import "-framework Foundation" "-framework UIKit" "-framework QuartzCore" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
+set(TDM_SUPPORTED_PLATFORM "iPhoneOS")
+if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+  set(TDM_SUPPORTED_PLATFORM "iPhoneSimulator")
+endif()
 set_target_properties(TheDarkMod PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist")
+if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+  target_sources(tdm-engine PRIVATE tests/TrainingReplay.cpp)
+endif()
