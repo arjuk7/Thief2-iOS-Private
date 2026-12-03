@@ -46,32 +46,6 @@ jobs:
           path: |
             ${{ runner.temp }}/tdm/compile.log
             ${{ runner.temp }}/tdm/resources/z_tdm_ios.pk4
-  training-data:
-    concurrency:
-      group: darkmod-official-training-214
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/cache/restore@v4
-        id: assets
-        with:
-          path: tdm-ci-data
-          key: official-training-214-v1
-          enableCrossOsArchive: true
-          lookup-only: true
-      - name: Install official 2.14 game data for the simulator
-        if: steps.assets.outputs.cache-hit != 'true'
-        run: bash darkmod-ios/scripts/training-data.sh tdm-ci-data
-      - uses: actions/cache/save@v4
-        if: steps.assets.outputs.cache-hit != 'true'
-        with:
-          path: tdm-ci-data
-          key: official-training-214-v1
-          enableCrossOsArchive: true
   simulator-build:
     runs-on: macos-15-intel
     timeout-minutes: 50
@@ -93,9 +67,9 @@ jobs:
           path: ${{ runner.temp }}/tdm/SimulatorApp.zip
           if-no-files-found: error
   simulator:
-    needs: [training-data, simulator-build]
+    needs: simulator-build
     runs-on: macos-15-intel
-    timeout-minutes: 55
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,12 +82,8 @@ jobs:
           path: ${{ runner.temp }}/tdm
       - name: Unpack the simulator app
         run: ditto -x -k "$RUNNER_TEMP/tdm/SimulatorApp.zip" "$RUNNER_TEMP/tdm/sim"
-      - uses: actions/cache/restore@v4
-        with:
-          path: tdm-ci-data
-          key: official-training-214-v1
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
+      - name: Download verified mission data directly from the publisher
+        run: python3 darkmod-ios/scripts/training-download.py tdm-ci-data
       - name: Import the official data and launch the Training Mission
         run: bash darkmod-ios/scripts/simulator.sh launch
       - name: Capture a stack if the mission is still loading
