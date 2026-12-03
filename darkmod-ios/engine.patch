@@ -1,0 +1,45 @@
+--- a/Q3E/src/main/jni/darkmod/idlib/sys/sys_defines.h
++++ b/Q3E/src/main/jni/darkmod/idlib/sys/sys_defines.h
+@@ -101,6 +101,8 @@
+ #define CPUSTRING						"x86_64"
+ #elif defined(__e2k__)
+ #define CPUSTRING						"e2k"
++#elif defined(__APPLE__) && defined(__aarch64__)
++#define CPUSTRING "arm64"
+ #elif defined(__ANDROID__) //karin: Android arch
+     #ifdef __aarch64__
+     	#define CPUSTRING						"arm64"
+--- a/Q3E/src/main/jni/darkmod/idlib/sys/sys_includes.h
++++ b/Q3E/src/main/jni/darkmod/idlib/sys/sys_includes.h
+@@ -103,7 +103,7 @@
+ 
+ #undef FORCEINLINE							//stgatilov: use portable ID_FORCE_INLINE instead of FORCEINLINE defined in windows.h
+ 
+-#elif defined(__linux__) || defined(__FreeBSD__)
++#elif defined(__linux__) || defined(__FreeBSD__) || defined(__APPLE__)
+ 
+ #include <signal.h>
+ #include <pthread.h>
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/stages/FrobOutlineStage.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/stages/FrobOutlineStage.cpp
+@@ -143,7 +143,11 @@
+ void FrobOutlineStage::Init() {
+ 	silhouetteShader = programManager->LoadFromFiles( "frob_silhouette", "stages/frob/frob.vert.glsl", "stages/frob/frob_flat.frag.glsl" );
+ 	highlightShader = programManager->LoadFromFiles( "frob_highlight", "stages/frob/frob.vert.glsl", "stages/frob/frob_highlight.frag.glsl" );
++#ifdef TDM_IOS
++	extrudeShader = nullptr;  // ES 3.0 uses the image-based outline.
++#else
+ 	extrudeShader = programManager->LoadFromFiles( "frob_extrude", "stages/frob/frob.vert.glsl", "stages/frob/frob_modalpha.frag.glsl", "stages/frob/frob_extrude.geom.glsl" );
++#endif
+ 	applyShader = programManager->LoadFromFiles( "frob_apply", "fullscreen_tri.vert.glsl", "stages/frob/frob_apply.frag.glsl" );
+ 	gaussianBlurShader = programManager->LoadFromFiles( "gaussian_blur", "fullscreen_tri.vert.glsl", "gaussian_blur.frag.glsl" );
+ 
+@@ -210,7 +214,7 @@
+ 
+ 		GL_ScissorRelative( 0, 0, 1, 1 );
+ 
+-		if ( r_frobOutline.GetInteger() == 1 ) {
++		if ( r_frobOutline.GetInteger() == 1 || ( r_frobOutline.GetInteger() == 2 && !extrudeShader ) ) {
+ 			if ( r_frobIgnoreDepth.GetBool() ) {
+ 				DrawFrobImageBasedIgnoreDepth( frobSurfs );
+ 			}

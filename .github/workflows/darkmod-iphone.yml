@@ -1,0 +1,34 @@
+name: The Dark Mod iPhone
+on:
+  push:
+    branches: ['darkmod/iphone']
+    paths: ['darkmod-ios/**', '.github/workflows/darkmod-iphone.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned mobile engine and iOS shaders
+        run: bash darkmod-ios/scripts/prepare.sh "$RUNNER_TEMP/tdm"
+      - name: Compile engine and import code for arm64 iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/tdm"
+          engine="$root/mobile/Q3E/src/main/jni/darkmod"
+          cmake -S darkmod-ios -B "$root/build" -G Ninja -DTDM_ENGINE="$engine" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$root/build" --target tdm-import
+          ninja -C "$root/build" -j3 -k8 tdm-engine 2>&1 | tee "$root/compile.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-integration-evidence
+          path: |
+            ${{ runner.temp }}/tdm/compile.log
+            ${{ runner.temp }}/tdm/resources/z_tdm_ios.pk4
