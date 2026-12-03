@@ -41,7 +41,7 @@ jobs:
           "$RUNNER_TEMP/light-pixels"
   ipa:
     needs: light-pixels
-    runs-on: macos-26
+    runs-on: ${{ vars.THIEF_MACOS_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 55
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           tests=metal-ios/device/tests
           python3 "$tests/extract-light-shaders.py" "$RUNNER_TEMP/thief/engine/src/unixsrc/render/opengl.cpp" "$RUNNER_TEMP/phone-shaders.h"
-          xcrun --sdk iphonesimulator clang++ -target arm64-apple-ios17.0-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -std=c++17 -x objective-c++ -fobjc-arc -Wno-deprecated-declarations -I "$RUNNER_TEMP" "$tests/light-pixels.cpp" -framework OpenGLES -framework Foundation -o "$RUNNER_TEMP/light-pixels"
+          xcrun --sdk iphonesimulator clang++ -target "$(uname -m)-apple-ios17.0-simulator" -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -std=c++17 -x objective-c++ -fobjc-arc -Wno-deprecated-declarations -I "$RUNNER_TEMP" "$tests/light-pixels.cpp" -framework OpenGLES -framework Foundation -o "$RUNNER_TEMP/light-pixels"
           codesign --force --sign - "$RUNNER_TEMP/light-pixels"
           xcrun simctl bootstatus "$PHONE_UDID" -b
           xcrun simctl spawn "$PHONE_UDID" "$RUNNER_TEMP/light-pixels"
