@@ -2,7 +2,7 @@ name: Build Thief II for iPhone
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'iphone/build*']
     paths: ['.github/workflows/thief2-iphone.yml', 'metal-ios/device/**']
 permissions:
   contents: read
