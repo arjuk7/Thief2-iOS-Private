@@ -529,3 +529,15 @@
  	static float StageWeights[PROGRESS_STAGE_COUNT]; // which factor of global progress bar each stage takes
  	static bool WeightInitialized = false;
  	if ( !WeightInitialized ) {
+--- a/Q3E/src/main/jni/darkmod/renderer/backend/GLSLProgramManager.cpp
++++ b/Q3E/src/main/jni/darkmod/renderer/backend/GLSLProgramManager.cpp
+@@ -161,6 +161,9 @@
+ 		DefaultProgramInit( program, {}, "renderTools.vs", "renderTools.fs" );
+ 		program->Activate();
+ 		GLSLUniform_sampler( program, "u_texture" ).Set( 0 );
++#ifndef TDM_IOS
++		// iOS validates against the current draw state, which is incomplete at startup.
+ 		program->Validate();
++#endif
+ 	} );
+ }
