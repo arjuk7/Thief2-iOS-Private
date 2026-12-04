@@ -2,6 +2,7 @@
 #if TARGET_OS_SIMULATOR
 #include "precompiled.h"
 #include "framework/Session.h"
+#include "framework/Session_local.h"
 #include "PhoneControls.h"
 #include "PhoneRuntime.h"
 #include <cstdio>
@@ -29,7 +30,16 @@ extern "C" void TDMTrainingFrame() {
         if (++waitingFrames % 30 == 1) { TDMReplayReadyTap(true); readyPressed=true; }
         return;
     }
+    static int pauseFrames=0, pausedTick=0;
+    static bool menuOpened=false, resumed=false;
+    auto *activeMenu=session->GetGui(idSession::gtActive);
+    if (frame==176 && activeMenu && activeMenu==session->GetGui(idSession::gtMainMenu)) {
+        menuOpened=true;
+        if (++pauseFrames==3) sessLocal.DispatchCommand(activeMenu,"close");
+        return;
+    }
     if (!TDMMissionHasInput()) return;
+    if (menuOpened && gameLocal.framenum>pausedTick) resumed=true;
     ++frame;
     auto origin=p->GetPhysics()->GetOrigin();
     if(frame==1) {start=origin; yaw=p->viewAngles.yaw; initialTick=gameLocal.framenum;}
@@ -54,23 +64,24 @@ extern "C" void TDMTrainingFrame() {
     case 50: finger(kPhoneStance,0); finger(kPhoneStance,1,0,22); finger(kPhoneStance,2,0,22); break;
     case 70: finger(kPhoneStance,0); finger(kPhoneStance,1,0,-22); finger(kPhoneStance,2,0,-22); break;
     case 90: finger(kPhoneInteract,0); break;
-    case 94: finger(kPhoneInteract,2); finger(kPhoneJump,0); break;
-    case 109: finger(kPhoneJump,2); break;
+    case 94: finger(kPhoneInteract,2); finger(kPhoneStance,0); finger(kPhoneStance,1,0,-22); break;
+    case 109: finger(kPhoneStance,2,0,-22); break;
     case 116: finger(kPhoneWeapon,0); finger(kPhoneWeapon,1,24,-22); weaponWheel=TDMActiveWheel()==0; break;
     case 120: finger(kPhoneWeapon,2,24,-22); break;
     case 125: finger(kPhoneItem,0); finger(kPhoneItem,1,28,0); itemWheel=TDMActiveWheel()==1; break;
     case 129: finger(kPhoneItem,2,28,0); break;
     case 150: finger(kPhoneLeanLeft,0); finger(kPhoneLeanLeft,2); finger(kPhoneLeanLeft,0); finger(kPhoneLeanLeft,2); break;
     case 167: finger(kPhoneLeanRight,0); finger(kPhoneLeanRight,2); finger(kPhoneLeanRight,0); finger(kPhoneLeanRight,2); break;
+    case 176: pausedTick=gameLocal.framenum; finger(kPhonePause,0); finger(kPhonePause,2); break;
     case 180: {
         int ticks=gameLocal.framenum-initialTick;
         bool entities=idClass::GetClass("CTarget_AddObjectives") && idClass::GetClass("idTarget_EndLevel")
                       && idClass::GetClass("idSecurityCamera");
         bool pass=entities && travel>1 && turn>1 && attack && crouch && stood && jumped && frob &&
-                  weaponWheel && itemWheel && leanLeft && leanRight && ticks>60 && colors>3;
+                  weaponWheel && itemWheel && leanLeft && leanRight && menuOpened && resumed && ticks>60 && colors>3;
         FILE *f=fopen("training-replay.tmp","w"); if (!f) return;
-        fprintf(f,"map=%s\ngame_ticks=%d\nmission_classes=%d\nscene_colored_samples=%d\ntravel=%.2f\nturn=%.2f\nattack=%d\ncrouched=%d\nstood=%d\njump=%d\nfrob=%d\nweapon_wheel=%d\nitem_wheel=%d\nlean_left=%d\nlean_right=%d\nresult=%s\n",
-            session->GetCurrentMapName(),ticks,entities,colors,travel,turn,attack,crouch,stood,jumped,frob,weaponWheel,itemWheel,leanLeft,leanRight,pass?"pass":"fail");
+        fprintf(f,"map=%s\ngame_ticks=%d\nmission_classes=%d\nscene_colored_samples=%d\ntravel=%.2f\nturn=%.2f\nattack=%d\ncrouched=%d\nstood=%d\njump=%d\nfrob=%d\nweapon_wheel=%d\nitem_wheel=%d\nlean_left=%d\nlean_right=%d\nmenu_opened=%d\nmenu_resumed=%d\nresult=%s\n",
+            session->GetCurrentMapName(),ticks,entities,colors,travel,turn,attack,crouch,stood,jumped,frob,weaponWheel,itemWheel,leanLeft,leanRight,menuOpened,resumed,pass?"pass":"fail");
         fclose(f);rename("training-replay.tmp","training-replay.txt");break;
     }
     }

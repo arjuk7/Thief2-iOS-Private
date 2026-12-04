@@ -15,10 +15,9 @@ Install the device IPA as a new guest. Open it and choose the folder containing 
 | Move and look | Drag on the left to move. Drag on the right to turn. |
 | Attack and aim | Hold the equipped weapon glyph. Drag that same finger to adjust aim, then release. |
 | Interact | Tap or hold the hand or context glyph. It changes near doors, locks, books and items. |
-| Jump or mantle | Tap the step glyph to jump. Hold it to attempt a mantle. |
 | Select a weapon or item | Drag from its glyph toward an entry on the wheel. Release to select. Tap the item glyph to use the selected item. |
 | Lean | Double-tap an upper-corner lean glyph. Double-tap it again to straighten. |
-| Change stance | Swipe down anywhere inside the wide lower-right rectangle to crouch. Start a new swipe upward inside the rectangle to stand. |
+| Change stance | Swipe down in the bottom-right corner to crouch. Swipe up to stand when crouched, or jump when standing. Hold the jump swipe to attempt a mantle. |
 
 ## Source and verification
 

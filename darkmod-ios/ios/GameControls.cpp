@@ -38,6 +38,10 @@ void TDMPhoneEscape(int down) {
     Posix_QueEvent(SE_KEY, K_ESCAPE, down, 0, nullptr);
 }
 void PhoneMove(float side,float forward,int) { TDMSetMove(side,forward); }
+int PhoneIsCrouched() {
+    auto *p=gameLocal.GetLocalPlayer();
+    return p && (p->m_CrouchIntent || p->GetPlayerPhysics()->IsCrouching());
+}
 void PhoneStance(int crouch) {
     // An absolute stance gesture has the same meaning with either keyboard toggle preference.
     if (auto *p=gameLocal.GetLocalPlayer()) p->m_CrouchIntent=bool(crouch);

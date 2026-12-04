@@ -24,7 +24,9 @@ void PhoneAttack(int phase) {
    if (phase==1) ++releases;
    if (phase==2) ++aborts;
 }
-void PhoneJump(int) {}
+static int jumpDowns, jumpUps;
+void PhoneJump(int down) { if (down) ++jumpDowns; else ++jumpUps; }
+int PhoneIsCrouched() { return posture; }
 void PhoneStance(int crouch) {posture=crouch; ++stanceChanges;}
 void PhoneLean(int direction,int down) {side=down ? direction : 0;}
 void PhoneUse(int phase,int onlyItem) {
@@ -74,30 +76,33 @@ int main() {
    weapon=kPhoneBow;
    contact(SDL_FINGERDOWN,1,800,260); contact(SDL_FINGERMOTION,1,705,200);
    contact(SDL_FINGERUP,1,705,200); assert(aborts==1 && releases==1);
-   for(int i=0;i<2;++i) {
-      contact(SDL_FINGERDOWN,1,871,360);contact(SDL_FINGERUP,1,871,393);assert(posture==1);
+   for (auto size : {std::pair<int,int>{568,320},{667,375},{812,375},{852,393},{956,440}}) {
+      auto z=PhoneStanceZone(size.first,size.second,size.first,size.second);
+      assert(fabs(z.x+z.width-size.first)<.01f && fabs(z.y+z.height-size.second)<.01f);
+      assert(z.width >= 80 && z.width <= 144 && z.height >= 55 && z.height <= 80);
    }
-   contact(SDL_FINGERDOWN,1,871,393);contact(SDL_FINGERUP,1,871,360);assert(posture==0);
-   // Start on the far left, middle and far right of the rectangle, away from its glyph.
-   const int oldMotion=motion;
+   const auto zone=PhoneStanceZone(900,440,900,440);
    contact(SDL_FINGERDOWN,3,160,220);contact(SDL_FINGERMOTION,3,185,220);
-   for(float x : {670.f,760.f,890.f}) {
-      contact(SDL_FINGERDOWN,4,x,343);contact(SDL_FINGERUP,4,x-10,366,520);
+   for(float x : {zone.x+2,zone.x+zone.width/2,899.f}) {
+      int before=jumpDowns;
+      contact(SDL_FINGERDOWN,4,x,zone.y+3);contact(SDL_FINGERUP,4,x-4,zone.y+27);
       assert(posture==1 && axis>0);
-      contact(SDL_FINGERDOWN,4,x,408);contact(SDL_FINGERUP,4,x,380);
-      assert(posture==0 && axis>0);
+      contact(SDL_FINGERDOWN,4,x,432);contact(SDL_FINGERMOTION,4,x,410);
+      contact(SDL_FINGERUP,4,x,390);assert(posture==0 && jumpDowns==before);
+      contact(SDL_FINGERDOWN,4,x,432);contact(SDL_FINGERMOTION,4,x,410);
+      contact(SDL_FINGERMOTION,4,x,390);assert(jumpDowns==before+1 && jumpUps==before);
+      contact(SDL_FINGERUP,4,x,390);assert(jumpDowns==jumpUps && axis>0);
    }
-   const int oldStanceChanges=stanceChanges;
-   tap(4,730,380);
-   contact(SDL_FINGERDOWN,4,730,380);contact(SDL_FINGERUP,4,790,386);
-   assert(motion==oldMotion && stanceChanges==oldStanceChanges);
-   contact(SDL_FINGERDOWN,4,780,323);contact(SDL_FINGERUP,4,816,365);
-   assert(motion>oldMotion && stanceChanges==oldStanceChanges);
+   const int oldChanges=stanceChanges, oldMotion=motion;
+   tap(4,zone.x+5,390);
+   contact(SDL_FINGERDOWN,4,zone.x+5,390);contact(SDL_FINGERUP,4,zone.x+45,397);
+   assert(motion==oldMotion && stanceChanges==oldChanges);
+   contact(SDL_FINGERDOWN,4,zone.x-3,390);contact(SDL_FINGERUP,4,zone.x+30,407);
+   assert(motion>oldMotion && stanceChanges==oldChanges);
    contact(SDL_FINGERUP,3,185,220);
-   // The native inventory still responds to a tap inside its visible slot.
    tap(4,875,424);assert(heldItem==1);
-   contact(SDL_FINGERDOWN,4,875,424);contact(SDL_FINGERUP,4,875,398);
-   assert(posture==0 && heldItem==1);
+   contact(SDL_FINGERDOWN,4,875,424);contact(SDL_FINGERMOTION,4,875,398);
+   phoneTouchMode(false); assert(jumpDowns==jumpUps && heldItem==1);phoneTouchMode(true);
    tap(1,35,30);tap(1,35,30);assert(side==-1);
    tap(1,860,33);tap(1,860,33);assert(side==1);
    tap(1,30,395);tap(1,30,395);assert(stows==1 && !wheelOpens);

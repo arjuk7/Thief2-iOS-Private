@@ -541,3 +541,28 @@
 +#endif
  	} );
  }
+--- a/Q3E/src/main/jni/darkmod/framework/Session.cpp
++++ b/Q3E/src/main/jni/darkmod/framework/Session.cpp
+@@ -432,15 +432,14 @@
+ 
+ 	// render image to buffer
+ 	renderSystem->GetCurrentRenderCropSize(width, height);
+-	byte *imgData = (byte*)Mem_Alloc(height * width * 3);
++	data = (byte*)Mem_Alloc(size_t(height) * width * 4);
++#ifdef _GLES
++	// CopyRender reads RGBA directly on ES. Keep the top-down orientation of save previews.
++	renderSystem->CaptureRenderToBuffer(data);
++	R_VerticalFlip(data, width, height);
++#else
++	byte *imgData = (byte*)Mem_Alloc(size_t(height) * width * 3);
+ 	renderSystem->CaptureRenderToBuffer(imgData);
+-
+-	// 1) convert to RGBA (all image routines use this)
+-	// 2) flip vertically (to get y = 0 at top like in GUI and commodity images)
+-	data = (byte*)Mem_Alloc(height * width * 4);
+-#ifdef _GLES //karin: RGBA
+-	renderSystem->CaptureRenderToBuffer(data);
+-#else
+ 	for (int y = 0; y < height; y++) {
+ 		bool ok = SIMDProcessor->ConvertRowToRGBA8(imgData + 3 * (height - 1 - y) * width, width, 24, false, data + 4 * y * width);
+ 		assert(ok);

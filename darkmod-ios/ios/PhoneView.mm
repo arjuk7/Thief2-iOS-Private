@@ -67,9 +67,9 @@ void TDMRefreshControls() {
     if (!playing && phonePlaying) TDMResetTouchInput();
     phoneTouchMode(playing);
     bool held=false;
-    for (const auto &contact:contacts) if(contact.role==kPhoneJump) {
+    for (const auto &contact:contacts) if(contact.jumping) {
         held=true;
-        if(!mantleSent && phoneTicks()-contact.start>=280) { TDMPhoneMantle(); mantleSent=true; }
+        if(!mantleSent && phoneTicks()-contact.jumpStart>=280) { TDMPhoneMantle(); mantleSent=true; }
     }
     if (!held) mantleSent=false;
 }
