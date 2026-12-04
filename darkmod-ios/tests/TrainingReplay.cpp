@@ -6,6 +6,7 @@
 #include "PhoneControls.h"
 #include "PhoneRuntime.h"
 #include <cstdio>
+#include "sound/snd_local.h"
 #include <cmath>
 extern "C" void TDMReplayFinger(int role,int phase,float x,float y);
 extern "C" int TDMActiveWheel();
@@ -40,6 +41,19 @@ extern "C" void TDMTrainingFrame() {
     }
     if (!TDMMissionHasInput()) return;
     if (menuOpened && gameLocal.framenum>pausedTick) resumed=true;
+    static float offsets[256];
+    static bool playingAudio=false;
+    for (int i=0; !playingAudio && i<soundSystemLocal.openalSourceCount; ++i) {
+        ALuint source=soundSystemLocal.openalSources[i].handle;
+        ALint state=0;
+        alGetSourcei(source,AL_SOURCE_STATE,&state);
+        if (state!=AL_PLAYING) { offsets[i]=0; continue; }
+        ALfloat offset=0,gain=0;
+        alGetSourcef(source,AL_SEC_OFFSET,&offset);
+        alGetSourcef(source,AL_GAIN,&gain);
+        playingAudio=gain>0 && offsets[i]>0 && offset>offsets[i];
+        offsets[i]=offset;
+    }
     ++frame;
     auto origin=p->GetPhysics()->GetOrigin();
     if(frame==1) {start=origin; yaw=p->viewAngles.yaw; initialTick=gameLocal.framenum;}
@@ -77,9 +91,10 @@ extern "C" void TDMTrainingFrame() {
         int ticks=gameLocal.framenum-initialTick;
         bool entities=idClass::GetClass("CTarget_AddObjectives") && idClass::GetClass("idTarget_EndLevel")
                       && idClass::GetClass("idSecurityCamera");
-        bool pass=entities && travel>1 && turn>1 && attack && crouch && stood && jumped && frob &&
+        bool pass=playingAudio && entities && travel>1 && turn>1 && attack && crouch && stood && jumped && frob &&
                   weaponWheel && itemWheel && leanLeft && leanRight && menuOpened && resumed && ticks>60 && colors>3;
         FILE *f=fopen("training-replay.tmp","w"); if (!f) return;
+        fprintf(f,"mission_audio_advancing=%d\n",playingAudio);
         fprintf(f,"map=%s\ngame_ticks=%d\nmission_classes=%d\nscene_colored_samples=%d\ntravel=%.2f\nturn=%.2f\nattack=%d\ncrouched=%d\nstood=%d\njump=%d\nfrob=%d\nweapon_wheel=%d\nitem_wheel=%d\nlean_left=%d\nlean_right=%d\nmenu_opened=%d\nmenu_resumed=%d\nresult=%s\n",
             session->GetCurrentMapName(),ticks,entities,colors,travel,turn,attack,crouch,stood,jumped,frob,weaponWheel,itemWheel,leanLeft,leanRight,menuOpened,resumed,pass?"pass":"fail");
         fclose(f);rename("training-replay.tmp","training-replay.txt");break;

@@ -62,7 +62,7 @@ target_include_directories(TheDarkMod PRIVATE "${THIEF_LAYOUT}" "${deps}/SDL2/in
 # Entity spawners and script events register through static constructors even when no
 # C++ caller references their translation unit. Missions look them up by name.
 target_link_options(TheDarkMod PRIVATE "LINKER:-force_load,$<TARGET_FILE:tdm-engine>")
-target_link_libraries(TheDarkMod PRIVATE tdm-engine tdm-import "-framework Foundation" "-framework UIKit" "-framework QuartzCore" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
+target_link_libraries(TheDarkMod PRIVATE tdm-engine tdm-import "-framework Foundation" "-framework UIKit" "-framework AVFAudio" "-framework QuartzCore" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
 set(TDM_SUPPORTED_PLATFORM "iPhoneOS")
 if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
   set(TDM_SUPPORTED_PLATFORM "iPhoneSimulator")

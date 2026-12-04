@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <AVFAudio/AVFAudio.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import "GameData.h"
@@ -95,11 +96,24 @@ extern void TDMEngineFrame(void);
 #if TARGET_OS_SIMULATOR
     _training = [NSProcessInfo.processInfo.arguments containsObject:@"--verify-import-training"];
 #endif
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    NSError *audioError=nil;
+    if (![audio setCategory:AVAudioSessionCategoryPlayback error:&audioError] ||
+        ![audio setActive:YES error:&audioError]) NSLog(@"Dark Mod audio session: %@",audioError);
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(audioInterrupted:)
+        name:AVAudioSessionInterruptionNotification object:audio];
     if (!TDMStartEngine(root.fileSystemRepresentation,_training)) {
         _starting=NO; [self chooseData:@"The engine could not start. Open DarkMod-last-launch.log in this guest’s Documents folder."]; return;
     }
     _display=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; _starting=NO;
+}
+- (void)audioInterrupted:(NSNotification *)note {
+    NSDictionary *info=note.userInfo;
+    if ([info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]!=AVAudioSessionInterruptionTypeEnded ||
+        !([info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue]&AVAudioSessionInterruptionOptionShouldResume)) return;
+    NSError *error=nil;
+    if (![AVAudioSession.sharedInstance setActive:YES error:&error]) NSLog(@"Dark Mod audio resume: %@",error);
 }
 - (void)frame:(CADisplayLink *)link {
     if (TDMInsideLoadingUI()) return;
