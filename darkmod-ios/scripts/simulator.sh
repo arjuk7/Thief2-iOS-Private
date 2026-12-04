@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-action=${1:?boot, launch, sample or verify}
+action=${1:?boot, install, launch, sample or verify}
 root=${RUNNER_TEMP:?}/tdm
 mkdir -p "$root/smoke"
 if [[ "$action" == boot ]]; then
@@ -20,19 +20,45 @@ PY
 fi
 device=$(cat "$root/smoke/device")
 bundle=org.arjuk7.thedarkmod.ios
+simctl_bounded() {
+  python3 - "$@" <<'PYTHON'
+import os, signal, subprocess, sys
+seconds, *args = sys.argv[1:]
+print("simctl " + args[0], flush=True, file=sys.stderr)
+proc = subprocess.Popen(["xcrun", "simctl", *args], start_new_session=True)
+try:
+    sys.exit(proc.wait(timeout=int(seconds)))
+except subprocess.TimeoutExpired:
+    os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+    sys.exit("Timed out waiting for simctl " + args[0])
+PYTHON
+}
+if [[ "$action" == install ]]; then
+  if ! simctl_bounded 360 bootstatus "$device" -b || ! simctl_bounded 240 install "$device" "$root/sim/TheDarkMod.app"; then
+    simctl_bounded 120 shutdown "$device" || true
+    simctl_bounded 180 boot "$device"
+    simctl_bounded 360 bootstatus "$device" -b
+    simctl_bounded 240 install "$device" "$root/sim/TheDarkMod.app"
+  fi
+  exit
+fi
 if [[ "$action" == launch ]]; then
-  python3 - "$device" <<'PY'
-import subprocess, sys
-subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=360)
-PY
-  xcrun simctl install "$device" "$root/sim/TheDarkMod.app"
-  guest=$(xcrun simctl get_app_container "$device" "$bundle" data)
+  guest=$(simctl_bounded 90 get_app_container "$device" "$bundle" data)
   mkdir -p "$guest/tmp"
   # The restored CI cache is a disposable local copy. Move it into the guest's source folder.
   mv "$PWD/tdm-ci-data" "$guest/tmp/training-import"
-  launch=$(xcrun simctl launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training)
-  echo "$launch"
-  pid=${launch##*: }
+  echo "Launching the installed simulator app"
+  launch_training() {
+    simctl_bounded 120 launch --stdout="$root/smoke/stdout.log" --stderr="$root/smoke/stderr.log" "$device" "$bundle" --verify-import-training > "$root/launch.txt"
+  }
+  if ! launch_training; then
+    simctl_bounded 60 terminate "$device" "$bundle" || true
+    launch_training
+  fi
+  cat "$root/launch.txt"
+  pid=$(awk -v app="$bundle:" '$1==app && $2~/^[0-9]+$/ {print $2; exit}' "$root/launch.txt")
+  test -n "$pid"
   printf '%s\n' "$pid" > "$root/app-pid"
   exit
 fi

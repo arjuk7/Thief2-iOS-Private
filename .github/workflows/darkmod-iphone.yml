@@ -82,6 +82,8 @@ jobs:
           path: ${{ runner.temp }}/tdm
       - name: Unpack the simulator app
         run: ditto -x -k "$RUNNER_TEMP/tdm/SimulatorApp.zip" "$RUNNER_TEMP/tdm/sim"
+      - name: Install app on the booted simulator
+        run: bash darkmod-ios/scripts/simulator.sh install
       - name: Download verified mission data directly from the publisher
         run: python3 darkmod-ios/scripts/training-download.py tdm-ci-data
       - name: Import the official data and launch the Training Mission
